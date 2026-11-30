@@ -2,7 +2,6 @@
 package account
 
 import (
-	"context"
 	"time"
 
 	domain "goim-business/internal/domain/account"
@@ -28,16 +27,6 @@ type Config struct {
 	AvatarURL func(objectKey string) string
 }
 
-// IMProvisioner 是账号域消费的 IM 同步能力；实现位于 internal/job/im，账号域只依赖该接口。
-type IMProvisioner interface {
-	Provision(ctx context.Context, user *domain.User) error
-	SyncProfile(ctx context.Context, user *domain.User) error
-	// Purge 把 IM 侧资料置为注销占位；IM 侧没有投影时同样视为成功。
-	Purge(ctx context.Context, user *domain.User) error
-	// Settle 按任务 ID 落定本次同步结果，避免并发请求交叉落定。
-	Settle(ctx context.Context, entryID int64, cause error)
-}
-
 // Service 是账号域服务。
 type Service struct {
 	users    domain.UserRepository
@@ -50,7 +39,7 @@ type Service struct {
 	im       ports.IMClient
 	imTokens ports.IMTokenCache
 	outbox   ports.OutboxRepository
-	imSync   IMProvisioner
+	imSync   ports.IMProvisioner
 	tokens   *token.Issuer
 	cfg      Config
 	log      logger.Logger
@@ -70,7 +59,7 @@ func NewService(
 	im ports.IMClient,
 	imTokens ports.IMTokenCache,
 	outbox ports.OutboxRepository,
-	imSync IMProvisioner,
+	imSync ports.IMProvisioner,
 	tokens *token.Issuer,
 	cfg Config,
 	log logger.Logger,

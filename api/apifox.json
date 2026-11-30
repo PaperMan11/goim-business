@@ -22,6 +22,44 @@
           "type": "string"
         }
       },
+      "Page": {
+        "description": "页码，从 1 开始；缺省或非正数按 1 处理。",
+        "example": 1,
+        "in": "query",
+        "name": "page",
+        "required": false,
+        "schema": {
+          "default": 1,
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "PageSize": {
+        "description": "每页数量，缺省 20，最大 100；超过 100 返回 1001。",
+        "example": 20,
+        "in": "query",
+        "name": "pageSize",
+        "required": false,
+        "schema": {
+          "default": 20,
+          "format": "int32",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "UserID": {
+        "description": "目标用户 ID（十进制数字字符串，账号 userID 即 IM userID）。",
+        "example": "123456789",
+        "in": "path",
+        "name": "userId",
+        "required": true,
+        "schema": {
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string"
+        }
+      },
       "XClientPlatform": {
         "description": "客户端平台。缺省按 Web（平台 ID 5）处理。\n支持字符串 ios / android / windows / macos / web / harmony，或数字 1 / 2 / 3 / 4 / 5 / 11；\n非法取值返回 1001。该值只影响新会话记录的 platform 字段。\n",
         "in": "header",
@@ -94,6 +132,28 @@
           }
         }
       },
+      "BlackListOK": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BlackListResult"
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              ]
+            }
+          }
+        },
+        "description": "成功时 data 为 BlackListView（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestID"
+          }
+        }
+      },
       "ClientConfigOK": {
         "content": {
           "application/json": {
@@ -112,7 +172,7 @@
         "description": "成功时 data 为 ClientConfigResponse（code=0），并返回 ETag；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
         "headers": {
           "ETag": {
-            "description": "当前配置的强 ETag，格式为 \"cfg-\u003cplatform\u003e-\u003cversion\u003e\"。",
+            "description": "当前配置的强 ETag，格式为 \"cfg-<platform>-<version>\"。",
             "example": "\"cfg-5-1\"",
             "schema": {
               "type": "string"
@@ -271,6 +331,72 @@
           }
         },
         "description": "成功时 data 为 FileURLResponse（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestID"
+          }
+        }
+      },
+      "FriendApplyListOK": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FriendApplyListResult"
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              ]
+            }
+          }
+        },
+        "description": "成功时 data 为 FriendApplyListView（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestID"
+          }
+        }
+      },
+      "FriendListOK": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FriendListResult"
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              ]
+            }
+          }
+        },
+        "description": "成功时 data 为 FriendListView（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestID"
+          }
+        }
+      },
+      "FriendUserSearchOK": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FriendUserSearchResult"
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              ]
+            }
+          }
+        },
+        "description": "成功时 data 为 FriendUserSearchView（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/XRequestID"
@@ -448,6 +574,21 @@
       }
     },
     "schemas": {
+      "AddBlackRequest": {
+        "description": "拉黑用户的请求。",
+        "properties": {
+          "userId": {
+            "description": "目标用户 ID（十进制数字字符串），不能是自己；最长 32 个字符。",
+            "example": "123456789",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "type": "object"
+      },
       "AuthResponse": {
         "description": "注册/登录/刷新成功后的 data。",
         "properties": {
@@ -542,6 +683,91 @@
         },
         "required": [
           "userIds"
+        ],
+        "type": "object"
+      },
+      "BlackListResult": {
+        "description": "黑名单查询的成功响应体。",
+        "properties": {
+          "code": {
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BlackListView"
+          },
+          "msg": {
+            "example": "success",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ],
+        "type": "object"
+      },
+      "BlackListView": {
+        "description": "黑名单响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BlackUserView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "黑名单总数，不受分页影响。",
+            "example": 2,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "BlackUserView": {
+        "description": "黑名单条目。",
+        "properties": {
+          "addSource": {
+            "description": "拉黑来源，由 IM 维护。",
+            "example": 1,
+            "format": "int32",
+            "type": "integer"
+          },
+          "avatarUrl": {
+            "description": "被拉黑用户头像地址；为空表示未设置。",
+            "example": "",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "拉黑时间（UTC）。",
+            "example": "2026-11-17T02:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "被拉黑用户昵称。",
+            "example": "Bob",
+            "type": "string"
+          },
+          "userId": {
+            "description": "被拉黑用户 ID。",
+            "example": "123456789",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "nickname",
+          "avatarUrl",
+          "addSource",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -1029,7 +1255,7 @@
             "type": "string"
           },
           "objectKey": {
-            "description": "bucket 内对象路径。仅 avatar 位于 `public/\u003cpurpose\u003e/\u003cownerID\u003e/`；\nchat_image/chat_file/attachment 位于 `\u003cpurpose\u003e/\u003cownerID\u003e/`，不可匿名读。\n",
+            "description": "bucket 内对象路径。仅 avatar 位于 `public/<purpose>/<ownerID>/`；\nchat_image/chat_file/attachment 位于 `<purpose>/<ownerID>/`，不可匿名读。\n",
             "example": "chat_image/123/file_0198c2f0-6c1a-7b3e-9d4f-abcdef012345.jpg",
             "type": "string"
           },
@@ -1153,7 +1379,7 @@
             "type": "string"
           },
           "objectKey": {
-            "description": "bucket 内对象路径；仅 avatar 为 `public/\u003cpurpose\u003e/...`，其余用途均为 `\u003cpurpose\u003e/...`。\n",
+            "description": "bucket 内对象路径；仅 avatar 为 `public/<purpose>/...`，其余用途均为 `<purpose>/...`。\n",
             "example": "public/avatar/123/file_0198c2f0-6c1a-7b3e-9d4f-abcdef012345.png",
             "type": "string"
           },
@@ -1193,6 +1419,355 @@
           "mime",
           "size",
           "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "FriendApplyListResult": {
+        "description": "好友申请列表查询的成功响应体。",
+        "properties": {
+          "code": {
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/FriendApplyListView"
+          },
+          "msg": {
+            "example": "success",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ],
+        "type": "object"
+      },
+      "FriendApplyListView": {
+        "description": "好友申请列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FriendApplyView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "申请总数，不受分页影响。",
+            "example": 3,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "FriendApplyRequest": {
+        "description": "发起好友申请的请求。",
+        "properties": {
+          "message": {
+            "description": "申请附言；最长 255 个字符。",
+            "example": "我是 Alice，加个好友",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "userId": {
+            "description": "目标用户 ID（十进制数字字符串），不能是自己；最长 32 个字符。",
+            "example": "123456789",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "type": "object"
+      },
+      "FriendApplyResponseRequest": {
+        "description": "处理好友申请的请求。",
+        "properties": {
+          "agree": {
+            "description": "true 同意并建立好友关系，false 拒绝。",
+            "example": true,
+            "type": "boolean"
+          },
+          "message": {
+            "description": "处理附言；最长 255 个字符。",
+            "example": "你好",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "userId": {
+            "description": "申请人的用户 ID（十进制数字字符串）；最长 32 个字符。",
+            "example": "123456789",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "agree"
+        ],
+        "type": "object"
+      },
+      "FriendApplyView": {
+        "description": "好友申请条目。",
+        "properties": {
+          "createdAt": {
+            "description": "申请时间（UTC）。",
+            "example": "2026-11-17T02:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "fromAvatarUrl": {
+            "description": "申请人头像地址；为空表示未设置。",
+            "example": "",
+            "type": "string"
+          },
+          "fromNickname": {
+            "description": "申请人昵称。",
+            "example": "Alice",
+            "type": "string"
+          },
+          "fromUserId": {
+            "description": "申请人用户 ID。",
+            "example": "123456789",
+            "type": "string"
+          },
+          "handleMsg": {
+            "description": "处理附言。",
+            "example": "",
+            "type": "string"
+          },
+          "handleResult": {
+            "description": "处理结果：0 未处理、1 已同意、-1 已拒绝。",
+            "enum": [
+              0,
+              1,
+              -1
+            ],
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "handledAt": {
+            "description": "处理时间（UTC）；未处理时省略。",
+            "example": null,
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "handlerUserId": {
+            "description": "处理人用户 ID；未处理时为空字符串。",
+            "example": "",
+            "type": "string"
+          },
+          "reqMsg": {
+            "description": "申请附言。",
+            "example": "我是 Alice",
+            "type": "string"
+          },
+          "toAvatarUrl": {
+            "description": "被申请人头像地址；为空表示未设置。",
+            "example": "",
+            "type": "string"
+          },
+          "toNickname": {
+            "description": "被申请人昵称。",
+            "example": "Bob",
+            "type": "string"
+          },
+          "toUserId": {
+            "description": "被申请人用户 ID。",
+            "example": "987654321",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromUserId",
+          "fromNickname",
+          "fromAvatarUrl",
+          "toUserId",
+          "toNickname",
+          "toAvatarUrl",
+          "handleResult",
+          "reqMsg",
+          "handlerUserId",
+          "handleMsg",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "FriendListResult": {
+        "description": "好友列表查询的成功响应体。",
+        "properties": {
+          "code": {
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/FriendListView"
+          },
+          "msg": {
+            "example": "success",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ],
+        "type": "object"
+      },
+      "FriendListView": {
+        "description": "好友列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FriendView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "好友总数，不受分页影响。",
+            "example": 12,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "FriendUserSearchResult": {
+        "description": "用户搜索的成功响应体。",
+        "properties": {
+          "code": {
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/FriendUserSearchView"
+          },
+          "msg": {
+            "example": "success",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ],
+        "type": "object"
+      },
+      "FriendUserSearchView": {
+        "description": "用户搜索响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FriendUserView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "IM 返回的匹配总数；items 已过滤当前用户，total 未做扣减。",
+            "example": 1,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "FriendUserView": {
+        "description": "用户搜索结果条目。",
+        "properties": {
+          "avatarUrl": {
+            "description": "用户头像地址；为空表示未设置。",
+            "example": "",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "用户昵称。",
+            "example": "Bob",
+            "type": "string"
+          },
+          "userId": {
+            "description": "用户 ID（十进制数字字符串）。",
+            "example": "123456789",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "nickname",
+          "avatarUrl"
+        ],
+        "type": "object"
+      },
+      "FriendView": {
+        "description": "好友列表条目。",
+        "properties": {
+          "addSource": {
+            "description": "好友添加来源，由 IM 维护。",
+            "example": 1,
+            "format": "int32",
+            "type": "integer"
+          },
+          "avatarUrl": {
+            "description": "好友头像公开地址；为空表示未设置头像。",
+            "example": "https://files.example.com/goim-business/public/avatar/123/0198c2f0....png",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "成为好友的时间（UTC）。",
+            "example": "2026-11-17T02:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "isPinned": {
+            "description": "是否置顶。",
+            "example": false,
+            "type": "boolean"
+          },
+          "nickname": {
+            "description": "好友昵称，来自 IM 用户资料。",
+            "example": "Bob",
+            "type": "string"
+          },
+          "remark": {
+            "description": "好友备注；当前版本未开放设置入口，恒为空字符串。",
+            "example": "",
+            "type": "string"
+          },
+          "userId": {
+            "description": "好友用户 ID（十进制数字字符串）。",
+            "example": "123456789",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "nickname",
+          "avatarUrl",
+          "remark",
+          "addSource",
+          "isPinned",
           "createdAt"
         ],
         "type": "object"
@@ -1413,7 +1988,7 @@
           },
           "url": {
             "description": "分片 PUT 预签名地址。",
-            "example": "https://files.example.com/goim-business/attachment/123/file_....pdf?partNumber=1\u0026X-Amz-Signature=...",
+            "example": "https://files.example.com/goim-business/attachment/123/file_....pdf?partNumber=1&X-Amz-Signature=...",
             "format": "uri",
             "type": "string"
           }
@@ -1448,7 +2023,7 @@
         "type": "object"
       },
       "MultipartPresignRequest": {
-        "description": "申请分片上传；attachment（仅本人）与 chat_file（需绑定会话）用途支持，8MB \u003c size ≤ 200MB。",
+        "description": "申请分片上传；attachment（仅本人）与 chat_file（需绑定会话）用途支持，8MB < size ≤ 200MB。",
         "properties": {
           "conversationId": {
             "description": "会话标识；chat_file 必填（单聊 `si_<id1>_<id2>`，群聊 `g_<groupID>`/`sg_<groupID>`），attachment 必须为空。",
@@ -1908,7 +2483,7 @@
         "description": "本次签发的访问令牌。",
         "properties": {
           "accessToken": {
-            "description": "access JWT，用于 Authorization: Bearer \u003ctoken\u003e。",
+            "description": "access JWT，用于 Authorization: Bearer <token>。",
             "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.payload.signature",
             "type": "string"
           },
@@ -1981,14 +2556,14 @@
     "securitySchemes": {
       "bearerAuth": {
         "bearerFormat": "JWT",
-        "description": "登录/注册/刷新签发的 access token，通过 Authorization: Bearer \u003ctoken\u003e 传递。",
+        "description": "登录/注册/刷新签发的 access token，通过 Authorization: Bearer <token> 传递。",
         "scheme": "bearer",
         "type": "http"
       }
     }
   },
   "info": {
-    "description": "goim-business 账号域、IM 凭证、用户资料、设备、客户端配置与文件直传（含分片上传）的 OpenAPI 契约，只描述当前已注册的 26 个 operation（25 条路径）。\n\n**统一响应约定**：除 `GET /client-config` 命中 ETag 时返回 304 外，所有接口的 HTTP 状态码恒为 200，\n业务结果一律由响应体 `code` 判断：`0` 表示成功，非 `0` 为业务错误码，错误提示见 `msg`，`data` 可能为空或携带明细。\n因此成功与业务错误共用同一个 `200` 响应，客户端不要依赖 HTTP 状态码做分支。\n\n**鉴权**：需要登录态的接口携带 `Authorization: Bearer \u003caccess token\u003e`；\n`access token` 过期返回 `2004`，其余鉴权失败返回 `1002`。\n\n**常用错误码**：1001 参数错误、1002 未认证或登录态已失效、1029 请求过于频繁、\n2001 账号已存在、2002 账号或密码错误、2003 账号已被冻结、2004 access token 已过期、\n2005 刷新令牌已失效、2006 会话数量超出上限、9001 服务内部错误、9002 依赖服务不可用。\n",
+    "description": "goim-business 账号域、IM 凭证、用户资料、设备、客户端配置与文件直传（含分片上传）的 OpenAPI 契约，只描述当前已注册的 26 个 operation（25 条路径）。\n\n**统一响应约定**：除 `GET /client-config` 命中 ETag 时返回 304 外，所有接口的 HTTP 状态码恒为 200，\n业务结果一律由响应体 `code` 判断：`0` 表示成功，非 `0` 为业务错误码，错误提示见 `msg`，`data` 可能为空或携带明细。\n因此成功与业务错误共用同一个 `200` 响应，客户端不要依赖 HTTP 状态码做分支。\n\n**鉴权**：需要登录态的接口携带 `Authorization: Bearer <access token>`；\n`access token` 过期返回 `2004`，其余鉴权失败返回 `1002`。\n\n**常用错误码**：1001 参数错误、1002 未认证或登录态已失效、1029 请求过于频繁、\n2001 账号已存在、2002 账号或密码错误、2003 账号已被冻结、2004 access token 已过期、\n2005 刷新令牌已失效、2006 会话数量超出上限、9001 服务内部错误、9002 依赖服务不可用。\n",
     "title": "goim-business API",
     "version": "1.0.0"
   },
@@ -2539,6 +3114,294 @@
         ]
       }
     },
+    "/friends": {
+      "get": {
+        "description": "分页返回当前用户的好友，数据来自 IM 关系链（账号 userID 即 IM userID）。\n好友备注当前未开放设置入口，remark 恒为空字符串。\nIM 未配置或不可用时返回 9002。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "listFriends",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FriendListOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "好友列表",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/applies": {
+      "get": {
+        "description": "分页返回他人发给当前用户的好友申请，handleResult 为 0 未处理、1 已同意、-1 已拒绝。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "listReceivedFriendApplies",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FriendApplyListOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "收到的好友申请",
+        "tags": [
+          "Friend"
+        ]
+      },
+      "post": {
+        "description": "按 userID 向目标用户发起好友申请；目标必须是已开通 IM 的账号，且不能是自己。\n已是好友返回 1005，被对方拉黑返回 1003，目标用户不存在返回 1004。\n重复提交由 IM 端幂等覆盖未处理申请，不会产生多条待处理记录。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限（被对方拉黑）、\n1004 用户不存在、1005 已经是好友、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "applyFriend",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FriendApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发起好友申请",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/applies/response": {
+      "post": {
+        "description": "同意或拒绝指定用户发来的好友申请：agree=true 同意并建立双向好友关系，false 拒绝。\n申请不存在或已处理返回 1005，目标用户不存在返回 1004。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1004 用户不存在、1005 申请已处理、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "respondFriendApply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FriendApplyResponseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "处理好友申请",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/applies/self": {
+      "get": {
+        "description": "分页返回当前用户发出的好友申请，handleResult 含义与收到列表一致。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "listSentFriendApplies",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FriendApplyListOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发出的好友申请",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/blacks": {
+      "get": {
+        "description": "分页返回当前用户的黑名单。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "listFriendBlacks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/BlackListOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "黑名单列表",
+        "tags": [
+          "Friend"
+        ]
+      },
+      "post": {
+        "description": "把指定用户加入黑名单；拉黑不会自动解除好友关系，需要时请另行调用删除好友。\n对方已把自己拉黑返回 1003。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 已被对方拉黑、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "addFriendBlack",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddBlackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "拉黑用户",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/blacks/{userId}": {
+      "delete": {
+        "description": "把指定用户移出黑名单；记录不存在时按幂等成功返回。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "removeFriendBlack",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "解除拉黑",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/search": {
+      "get": {
+        "description": "按关键词搜索可添加的用户：关键词为纯数字时按 userID 精确匹配，否则按昵称模糊匹配。\ngoim 把昵称关键词直接作为正则使用，因此关键词不允许包含 \\ ^ $ | ? * + ( ) [ ] { } 等正则元字符。\n搜索结果会过滤当前用户自身；精确搜索自己时直接返回空列表。\nIM 未配置或不可用时返回 9002。\n错误码：1001 参数错误（关键词为空、超长或含正则元字符）、1002 未认证或登录态已失效、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "searchFriendUsers",
+        "parameters": [
+          {
+            "description": "搜索关键词：纯数字按 userID 精确匹配，其余按昵称模糊匹配；1-64 个字符。",
+            "example": "123456789",
+            "in": "query",
+            "name": "keyword",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FriendUserSearchOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "搜索用户",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
+    "/friends/{userId}": {
+      "delete": {
+        "description": "删除与指定用户的好友关系（仅删除当前用户一侧）；关系不存在返回 1004。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1004 好友关系不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "deleteFriend",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除好友",
+        "tags": [
+          "Friend"
+        ]
+      }
+    },
     "/im/retry": {
       "post": {
         "description": "重新调用 IM 开通接口，然后返回与 /im/status 相同的结构；已开通的账号重复调用不会重复注册。\n受 IP 维度限流保护（默认 30 次/分钟），超限返回 1029。\n错误码：1002 未认证或登录态已失效、1004 资源不存在、1029 请求过于频繁、\n9001 服务内部错误、9002 依赖服务不可用。\n",
@@ -2739,6 +3602,10 @@
     {
       "description": "文件直传签名、完成校验、访问地址与删除（客户端直传对象存储）",
       "name": "File"
+    },
+    {
+      "description": "好友列表、好友申请、删除好友、用户搜索与黑名单（事实源在 IM 关系链）",
+      "name": "Friend"
     }
   ]
 }

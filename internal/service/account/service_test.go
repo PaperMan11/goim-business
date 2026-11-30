@@ -527,6 +527,9 @@ func (f *fakeUsers) UpdateIMStatus(_ context.Context, id int64, status int8, syn
 }
 
 type fakeProvisioner struct {
+	// ports.IMFriendClient 是 IMClient 的子接口；账号域用例不触达好友能力，嵌入空实现仅为满足端口方法集。
+	ports.IMFriendClient
+
 	mu           sync.Mutex
 	enabled      bool
 	calls        int

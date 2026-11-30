@@ -33,12 +33,22 @@ const (
 	// codeNoPermission 是 admin token 失效时 im-api 返回的业务码。
 	codeNoPermission = 1002
 
-	methodAdminToken         = "admin_token"
-	methodRegisterUser       = "register_user"
-	methodUpdateUserInfo     = "update_user_info"
-	methodUserToken          = "user_token"
-	methodGroupMemberUserIDs = "group_member_user_ids"
-	methodForceLogout        = "force_logout"
+	methodAdminToken          = "admin_token"
+	methodRegisterUser        = "register_user"
+	methodUpdateUserInfo      = "update_user_info"
+	methodUserToken           = "user_token"
+	methodGroupMemberUserIDs  = "group_member_user_ids"
+	methodForceLogout         = "force_logout"
+	methodUserSearch          = "user_search"
+	methodFriendList          = "friend_list"
+	methodFriendApplyList     = "friend_apply_list"
+	methodSelfFriendApplyList = "self_friend_apply_list"
+	methodAddFriend           = "add_friend"
+	methodAddFriendResponse   = "add_friend_response"
+	methodDeleteFriend        = "delete_friend"
+	methodBlackList           = "black_list"
+	methodAddBlack            = "add_black"
+	methodRemoveBlack         = "remove_black"
 )
 
 // ErrDisabled 表示未配置 IM（base_url 为空）。

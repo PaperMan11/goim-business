@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	domain "goim-business/internal/domain/account"
 )
 
 // ErrIMUserAlreadyExists 表示 IM 侧账号已存在：开通视为成功，但注册不更新既有资料，需补一次同步。
@@ -18,15 +20,51 @@ type IMToken struct {
 	ExpireAt time.Time
 }
 
-// IMClient 负责在 IM 侧开通账号、同步资料、兑换用户 token，并把业务侧的会话撤销同步到 IM。
-// 实现必须幂等：设备不在线或 IM 未启用时不应报错。
-type IMClient interface {
+// IMEnabled 表示 IM 能力是否可用；未配置时调用方应跳过同步，且不视为失败。
+type IMEnabled interface {
 	Enabled() bool
+}
+
+// IMAccountClient 负责 IM 侧账号开通与资料同步。
+type IMAccountClient interface {
+	IMEnabled
 	RegisterUser(ctx context.Context, userID, nickname, avatarURL string) error
 	UpdateUserInfo(ctx context.Context, userID, nickname, avatarURL string) error
+}
+
+// IMTokenClient 负责向 IM 兑换用户 token。
+type IMTokenClient interface {
+	IMEnabled
 	UserToken(ctx context.Context, userID string, platformID int) (*IMToken, error)
+}
+
+// IMKickClient 负责把业务侧的会话撤销同步到 IM。
+type IMKickClient interface {
+	IMEnabled
 	// KickDevice 断开目标设备的连接并使其 IM token 失效。
 	KickDevice(ctx context.Context, userID string, platform int8, deviceID string) error
+}
+
+// IMClient 是 IM 侧全部能力的聚合端口：账号开通、资料同步、用户 token 兑换、会话撤销与好友关系。
+// 各能力按子接口（IMAccountClient / IMTokenClient / IMKickClient / IMFriendClient）拆分，
+// 调用方应只依赖自己需要的窄端口，需要完整 IM 适配器时才使用 IMClient。
+// 实现必须幂等：设备不在线或 IM 未启用时不应报错。
+type IMClient interface {
+	IMAccountClient
+	IMTokenClient
+	IMKickClient
+	IMFriendClient
+}
+
+// IMProvisioner 是账号域消费的 IM 同步编排能力，实现位于 internal/job/im。
+// 与 IMClient 的分工：IMClient 是单次远端调用，IMProvisioner 负责开通/资料/注销占位的编排与 outbox 落定。
+type IMProvisioner interface {
+	Provision(ctx context.Context, user *domain.User) error
+	SyncProfile(ctx context.Context, user *domain.User) error
+	// Purge 把 IM 侧资料置为注销占位；IM 侧没有投影时同样视为成功。
+	Purge(ctx context.Context, user *domain.User) error
+	// Settle 按任务 ID 落定本次同步结果，避免并发请求交叉落定。
+	Settle(ctx context.Context, entryID int64, cause error)
 }
 
 // IMTokenCache 缓存按 (userID, platform) 维度的 IM token。

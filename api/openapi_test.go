@@ -27,7 +27,7 @@ func TestOpenAPIAccountContract(t *testing.T) {
 	require.Equal(t, "/biz-api/v1", mustMap(t, servers[0])["url"])
 
 	paths := mustMap(t, spec["paths"])
-	require.Len(t, paths, 26, "只允许描述 26 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8")
+	require.Len(t, paths, 34, "只允许描述 34 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8")
 	for _, path := range []string{
 		"/account",
 		"/account/register",
@@ -55,6 +55,14 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"/files/{fileId}/multipart/abort",
 		"/files/{fileId}/url",
 		"/files/{fileId}",
+		"/friends",
+		"/friends/search",
+		"/friends/applies",
+		"/friends/applies/self",
+		"/friends/applies/response",
+		"/friends/{userId}",
+		"/friends/blacks",
+		"/friends/blacks/{userId}",
 	} {
 		require.Contains(t, paths, path)
 	}
@@ -93,6 +101,21 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"MultipartPartPresign",
 		"MultipartCompleteRequest",
 		"MultipartCompletedPart",
+		"FriendView",
+		"FriendListView",
+		"FriendListResult",
+		"FriendApplyView",
+		"FriendApplyListView",
+		"FriendApplyListResult",
+		"FriendApplyRequest",
+		"FriendApplyResponseRequest",
+		"FriendUserView",
+		"FriendUserSearchView",
+		"FriendUserSearchResult",
+		"BlackUserView",
+		"BlackListView",
+		"BlackListResult",
+		"AddBlackRequest",
 		"ErrorResponse",
 	} {
 		require.Contains(t, schemas, name)
@@ -131,6 +154,16 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		{"/files/{fileId}/multipart/abort", "post"},
 		{"/files/{fileId}/url", "get"},
 		{"/files/{fileId}", "delete"},
+		{"/friends", "get"},
+		{"/friends/search", "get"},
+		{"/friends/applies", "get"},
+		{"/friends/applies", "post"},
+		{"/friends/applies/self", "get"},
+		{"/friends/applies/response", "post"},
+		{"/friends/{userId}", "delete"},
+		{"/friends/blacks", "get"},
+		{"/friends/blacks", "post"},
+		{"/friends/blacks/{userId}", "delete"},
 	}
 	for _, route := range authed {
 		op := mustMap(t, mustMap(t, paths[route.path])[route.method])

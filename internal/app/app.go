@@ -28,10 +28,12 @@ import (
 	accountrepo "goim-business/internal/repository/account"
 	clientconfigrepo "goim-business/internal/repository/clientconfig"
 	filerepo "goim-business/internal/repository/file"
+	friendrepo "goim-business/internal/repository/friend"
 	outboxrepo "goim-business/internal/repository/outbox"
 	"goim-business/internal/service/account"
 	clientconfigsvc "goim-business/internal/service/clientconfig"
 	filesvc "goim-business/internal/service/file"
+	friendsvc "goim-business/internal/service/friend"
 )
 
 // App 是进程级应用容器：持有配置、基础设施连接与业务服务。
@@ -60,6 +62,9 @@ type App struct {
 	// Files 是文件对象元数据仓储。
 	Files *filerepo.Repo
 
+	// FriendRelations 是好友与黑名单业务扩展仓储。
+	FriendRelations *friendrepo.Repo
+
 	// 基础设施。
 	SessionCache *cache.SessionCache
 	IMTokenCache *cache.IMTokenCache
@@ -72,6 +77,7 @@ type App struct {
 	AccountService      *account.Service
 	ClientConfigService *clientconfigsvc.Service
 	FileService         *filesvc.Service
+	FriendService       *friendsvc.Service
 }
 
 // NewApp 装配数据库、Redis、仓储、缓存与业务服务。
@@ -111,8 +117,10 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		Outbox:        outboxrepo.New(db),
 		ClientConfigs: clientconfigrepo.New(db),
 		Files:         filerepo.New(db),
-		SessionCache:  cache.NewSessionCache(rdb, keyPrefix),
-		IMTokenCache:  cache.NewIMTokenCache(rdb, keyPrefix),
+		// 好友与黑名单业务扩展：事实源在 goim，本仓储只存备注与来源留痕。
+		FriendRelations: friendrepo.New(db),
+		SessionCache:    cache.NewSessionCache(rdb, keyPrefix),
+		IMTokenCache:    cache.NewIMTokenCache(rdb, keyPrefix),
 		TokenIssuer: token.NewIssuer(
 			cfg.Auth.JWTSecret,
 			cfg.Auth.Issuer,
@@ -188,6 +196,9 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		clientconfigsvc.Config{IMAPIBaseURL: imAPIBaseURL, IMWSURL: cfg.IM.WSURL},
 		log.Sugar(),
 	)
+
+	// 好友关系的事实源在 goim；业务侧只落备注等扩展字段，列表以 IM 为准。
+	a.FriendService = friendsvc.NewService(imAdapter, a.FriendRelations, log.Sugar())
 
 	if cfg.Storage.Enabled() {
 		storageClient, err := s3.NewS3Client(ctx, &s3.Config{

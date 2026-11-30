@@ -277,3 +277,36 @@ const { data } = await res.json(); // data.url 为 15 分钟预签名地址
 - 聊天资源 `GET /files/{fileId}/url` 每次现签，URL 最长存活 15 分钟；不要用 `storage.public_endpoint` 自行拼接。
 - 与 `attachment` 的区别：`attachment` 仅本人可见；聊天资源对会话成员可见，两者都不走 `public/` 匿名读。
 - 历史（升级前）的聊天消息可能只有公开 URL、没有 `fileId`，前端按兼容逻辑继续直接渲染；新消息必须改为 `fileId` + 现签。
+
+## 10. 好友关系（`/friends`）
+
+好友关系的事实源在 IM（账号 userID 即 IM userID），业务侧 `/biz-api/v1/friends` 带鉴权转发关系链；本地 `friend_relations`/`friend_blacks` 只存业务备注与留痕，列表与分页全部以 IM 为准。全部接口需要 `Authorization: Bearer <accessToken>`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/friends?page=1&pageSize=20` | 好友列表，`data.items[]` 含 `userId/nickname/avatarUrl/remark/addSource/isPinned/createdAt` |
+| GET | `/friends/search?keyword=...&page=1&pageSize=20` | 搜索用户：纯数字按 userID 精确匹配，其余按昵称模糊匹配 |
+| GET | `/friends/applies?page=1&pageSize=20` | 收到的好友申请 |
+| GET | `/friends/applies/self?page=1&pageSize=20` | 发出的好友申请 |
+| POST | `/friends/applies` | 发起申请：`{ "userId": "123456789", "message": "我是 Alice" }` |
+| POST | `/friends/applies/response` | 处理申请：`{ "userId": "123456789", "agree": true, "message": "你好" }` |
+| DELETE | `/friends/{userId}` | 删除好友 |
+| GET | `/friends/blacks?page=1&pageSize=20` | 黑名单列表 |
+| POST | `/friends/blacks` | 拉黑：`{ "userId": "123456789" }` |
+| DELETE | `/friends/blacks/{userId}` | 解除拉黑（记录不存在同样返回成功） |
+
+要点：
+
+- `page` 缺省 1，`pageSize` 缺省 20、上限 100（超过返回 **1001**）；列表响应固定为 `{ total, items }`。
+- 申请列表的 `handleResult`：`0` 未处理、`1` 已同意、`-1` 已拒绝；`handledAt` 未处理时省略。
+- 常见错误：**1001** userId 非法或加自己、**1003** 被对方拉黑、**1004** 用户不存在/好友关系不存在、
+  **1005** 已是好友或申请已处理、**9002** IM 未启用或不可用。
+- 搜索关键词不能包含 `\ ^ $ | ? * + ( ) [ ] { }`（服务端按正则在 IM 侧执行，会直接返回 1001）；
+  搜索结果已过滤自己，但 `total` 仍是 IM 返回的匹配总数。
+- 拉黑**不会**自动解除好友关系；需要同时解除时先调用 `DELETE /friends/{userId}`。
+- 好友备注暂未开放：`remark` 当前回显 IM 侧备注，前端不要展示备注输入框。
+- 列表的 `nickname/avatarUrl/addSource/isPinned/createdAt` 全部来自 IM，`createdAt` 是好友建立时间；业务资料变更经既有 outbox 同步到 IM 后生效。
+- 列表排序与分页由 IM 决定（置顶优先），`total` 也是 IM 的匹配总数。
+- 本地只留痕备注等业务字段，不参与列表组装；因此不存在“本地与 IM 不一致需要等待同步”的情况。
+
+

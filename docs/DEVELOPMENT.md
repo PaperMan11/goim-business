@@ -37,6 +37,7 @@
 | 设备 | ✅ 已实现 | `account_devices` 表随注册/登录自动登记；`/devices` 列表与移除（移除同时撤销该设备会话） |
 | 客户端配置 | ✅ 已实现 | `client_configs` 表 + `/client-config`、`/client-config/schema`；版本化 ETag 与 304 |
 | 文件 | ✅ 已实现 | `file_objects`（含 `conversation_id`）+ RustFS/S3 单文件与分片预签名；头像公开、聊天资源仅会话成员、附件仅本人；pending 过期与删除态对象由 cron 回收 |
+| 好友关系 | ✅ 已实现（BFF + 业务扩展表） | `/friends` 转发 goim 关系链：好友列表、申请收发与处理、删除好友、用户搜索、黑名单；`friend_relations`、`friend_blacks` 只存备注与留痕；备注未开放 |
 | 通知 / 推送 | ⏳ 规划中 | 无 `notifications` 表、无投递逻辑 |
 | 管理端 / OAuth | ⏳ 规划中 | 无管理端路由与角色体系 |
 | 多租户 | ❌ 不做 | 首版单租户，依赖 goim 多租户改造后再评估 |
@@ -62,7 +63,8 @@
 |---|---|---|
 | 会话列表 / 会话扩展属性 | goim 已实现主体，业务侧只给 BFF/扩展契约 | `conversation-ext`：置顶分组、标签、业务备注；仍以 goim 会话为权威 |
 | 消息历史 / 搜索 / 归档 | goim 已实现 `/msg/pull_msg_by_seq`、`/msg/search_msg` | 管理端检索、长期归档索引、合规导出 |
-| 好友 / 群组管理 | goim 已实现，业务侧不重复 | 业务侧仅做“组织架构/企业通讯录”映射（如未来需要） |
+| 好友关系 | ✅ 已实现（`/friends` 转发 goim 关系链 + 业务扩展表） | 好友备注、企业通讯录映射、关系链风控 |
+| 群组管理 | goim 已实现，业务侧不重复 | 业务侧仅做“组织架构/企业通讯录”映射（如未来需要） |
 | 通知 / 公告 / 推送 | 只给契约，首版不投递 | 站内信列表、公告、厂商推送（JPush/FCM）、免打扰与折叠 |
 | 管理后台 | 只给契约与 OpenAPI，首版不实现（可选先做登录） | 用户/会话/文件/配置/审计/统计，按角色逐步开放 |
 | OAuth / 短信登录 | 只给契约与表结构预留 | 第三方身份绑定、验证码服务商接入 |
@@ -109,7 +111,8 @@ goim-business  ── admin token ──▶ im-api /auth/get_user_token
 | 账号密码、注册、登录、refresh、登出 | ✅ 唯一事实源 | ❌ | goim 的 user 是 IM 投影 | ✅ 已实现 |
 | IM token 签发 | ✅ 兑换并缓存 | ✅ 实际签发 | 业务不持有 goim JWT 签名密钥，避免越权 | ✅ 已实现 |
 | 用户资料 | ✅ 写 MySQL | ✅ 读投影 | 单向同步（MySQL → goim `update_user_info`，outbox 补偿） | ✅ 最小闭环 |
-| 好友/群/会话/消息 | ❌ 不落库 | ✅ | 业务只在管理端做只读检索/聚合 | ❌ 不做（B/C 档） |
+| 好友关系 | ✅ 只存业务扩展字段 | ✅ 关系事实源 | 列表/黑名单完全走 goim；`friend_relations`/`friend_blacks` 仅存备注与留痕，不做镜像 | ✅ 已实现（§8.7） |
+| 群/会话/消息 | ❌ 不落库 | ✅ | 业务只在管理端做只读检索/聚合 | ❌ 不做（B/C 档） |
 | 文件字节 | ❌ 不代理 | ✅ RustFS 直传 | 业务只做签名与元数据 | ✅ 已实现 |
 | 设备与多端会话 | ✅ | ✅ IM 连接维度 | 业务管账号会话，goim 管连接 | ✅ 业务会话 + 设备表 |
 | 业务通知/公告 | 首版只给契约 | ✅ `/msg/send_business_notification` 投递 | 不在业务侧重造投递通道 | ⏳ 规划中 |
@@ -142,7 +145,8 @@ goim-business  ── admin token ──▶ im-api /auth/get_user_token
 | 文件 | A | ✅ 已实现 | 单文件/分片预签名、complete 校验、会话成员鉴权、对象回收 | 配额、审核、CDN、反馈截图 |
 | 会话 | C + B | ❌ 不做（委托 goim） | 契约给 BFF/扩展；实现委托 goim | 置顶分组、标签、业务备注 |
 | 消息历史/搜索 | C + B | ❌ 不做（委托 goim） | 契约给管理端检索；客户端走 SDK | 归档、全文检索、合规导出 |
-| 好友/群组 | C | ❌ 不做 | 不建实现，契约标注委托 | 企业通讯录映射 |
+| 好友关系 | A（BFF + 业务扩展表） | ✅ 已实现 | `/friends` 提供好友列表、申请收发与处理、删除好友、用户搜索、黑名单；事实源在 goim，业务侧只落备注与留痕 | 好友备注、企业通讯录映射、举报联动 |
+| 群组 | C | ❌ 不做 | 不建实现，契约标注委托 | 企业通讯录映射 |
 | 通知/公告/推送 | B | ⏳ 规划中 | 只给契约，不注册路由 | 站内信、厂商推送、免打扰 |
 | 管理后台 | B | ⏳ 规划中 | 只给契约，首版不实现 | RBAC、审计、统计、批量操作 |
 | 关系链风控/举报 | B | ⏳ 规划中 | 只给契约 | 举报、拉黑联动、内容审核 |
@@ -657,7 +661,7 @@ CREATE TABLE outbox_events (
 
 新增定时任务只需实现 `cron.Job`（`Name` / `Spec` / `Timeout` / `Run`）并在 `cmd/cron` 注册；锁键自动为 `{redis.key_prefix}:{env}:cron:{name}`，不同任务使用不同锁，不会相互阻塞。`Timeout` 必须小于锁 TTL（当前 5 分钟）。
 
-通用 `outbox_events` 已落地（000002）；后续可扩展 `topic`/`aggregate_id` 字段以承载更多 action，并计划用 `SELECT ... FOR UPDATE SKIP LOCKED` 批量取任务、超过阈值进死信状态并告警。worker 已完全独立：实现位于 `internal/job/im`（`Worker.Provision/SyncProfile/Settle/RunDue`），`Settle` 以 `(userID, action, cause)` 统一落定开通与资料同步任务，账号域只依赖 `IMProvisioner` 接口；goim 侧新增 `/user/update_user_info` 同步（admin token），头像 key 由 `storage.public_endpoint + bucket` 解析为稳定公开 URL 后作为 faceURL 下发（已是 http(s) 地址时原样使用）。outbox 的端口与类型（`OutboxEntry`、状态常量、`OutboxRepository`）定义在 `internal/service/ports/outbox.go`，表模型与实现在 `internal/model/outbox.go`、`internal/repository/outbox`，domain 只保留用户、凭证、会话三个聚合的仓储。`cmd/cron` 使用 `NewCronApp` 精简装配（不构建 HTTP、令牌、限流组件），并以 Redis 分布式锁保证多实例下同一时刻只有一个补偿任务在运行。
+通用 `outbox_events` 已落地（000002）；后续可扩展 `topic`/`aggregate_id` 字段以承载更多 action，并计划用 `SELECT ... FOR UPDATE SKIP LOCKED` 批量取任务、超过阈值进死信状态并告警。worker 已完全独立：实现位于 `internal/job/im`（`Worker.Provision/SyncProfile/Settle/RunDue`），`Settle` 以 `(userID, action, cause)` 统一落定开通与资料同步任务，账号域只依赖 `ports.IMProvisioner` 接口（与 `ports.IMClient` 同置于 `internal/service/ports/im.go`）；goim 侧新增 `/user/update_user_info` 同步（admin token），头像 key 由 `storage.public_endpoint + bucket` 解析为稳定公开 URL 后作为 faceURL 下发（已是 http(s) 地址时原样使用）。outbox 的端口与类型（`OutboxEntry`、状态常量、`OutboxRepository`）定义在 `internal/service/ports/outbox.go`，表模型与实现在 `internal/model/outbox.go`、`internal/repository/outbox`，domain 只保留用户、凭证、会话三个聚合的仓储。`cmd/cron` 使用 `NewCronApp` 精简装配（不构建 HTTP、令牌、限流组件），并以 Redis 分布式锁保证多实例下同一时刻只有一个补偿任务在运行。
 
 升级路径：当出现跨团队消费、峰值 >1000 TPS 或需要多订阅方时，再把 outbox 投递到 Kafka；业务代码只需替换 dispatcher。
 
@@ -709,6 +713,8 @@ goim-business/
 │   ├── 000004_account_client_configs.up.sql  # 客户端配置表（+ down）
 │   ├── 000005_file_objects.up.sql  # 文件对象元数据表（+ down）
 │   ├── 000006_file_conversation.up.sql  # 聊天资源绑定会话（+ down）
+│   ├── 000007_friend_relations.up.sql   # 好友业务扩展表（备注/留痕，+ down）
+│   ├── 000008_friend_blacks.up.sql      # 黑名单业务扩展表（留痕，+ down）
 │   └── embed.go                    # embed.FS
 ├── api/
 │   ├── openapi.yaml                # 账号/IM/资料/设备/配置/文件 OpenAPI 3.0.3 契约
@@ -730,6 +736,7 @@ goim-business/
 │   │   ├── value_object.go
 │   │   └── errors.go
 │   ├── domain/clientconfig/        # 客户端配置实体与仓储端口
+│   ├── domain/friend/              # 好友/黑名单业务扩展实体与仓储端口
 │   ├── handler/
 │   │   ├── routes.go               # gin.New + 全局中间件 + /biz-api/v1
 │   │   ├── account/
@@ -751,6 +758,7 @@ goim-business/
 │   ├── job/im/                     # ✅ IM 开通与 outbox 补偿 worker
 │   ├── model/account.go            # gorm 持久化记录（account_* 表）
 │   ├── model/clientconfig.go       # client_configs 表模型
+│   ├── model/friend.go             # friend_relations / friend_blacks 扩展表模型
 │   ├── model/outbox.go             # outbox_events 表模型（通用，不属于业务域）
 │   ├── pkg/                        # 无业务语义基础设施
 │   │   ├── convert/                # 类型转换
@@ -774,6 +782,7 @@ goim-business/
 │   │   ├── tx.go                   # TxManager + DBFromContext
 │   │   ├── account/                # user/credential/session/device 仓储实现
 │   │   ├── clientconfig/           # client_configs 仓储实现
+│   │   ├── friend/                 # 好友/黑名单业务扩展表仓储实现（不含关系镜像）
 │   │   └── outbox/                 # outbox_events 仓储实现（通用）
 │   ├── service/
 │   │   ├── account/                # 注册/登录/刷新/会话/改密/资料/设备 + 单测
@@ -873,7 +882,7 @@ goim-business/
 
 ---
 
-## 7. 数据模型（A 档已建 6 张表；B 档表仍为设计预留）
+## 7. 数据模型（A 档已建 8 张表；B 档表仍为设计预留）
 
 > 所有表：`id BIGINT UNSIGNED AUTO_INCREMENT` 主键；对前端与 IM 下发时由应用层转为字符串。
 > 时间列：`DATETIME(3)`，应用层统一写入 UTC。
@@ -1002,7 +1011,51 @@ CREATE TABLE file_objects (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-### 7.7 `app_configs`（⏳ 规划中，未建表）
+### 7.7 `friend_relations`（✅ 已建表，migration `000007`）
+
+好友业务扩展表：事实源在 goim，本表**不是关系镜像**，只存 business 独有的备注与来源留痕。
+
+```sql
+CREATE TABLE friend_relations (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  owner_user_id  BIGINT UNSIGNED NOT NULL,             -- 归属用户，逻辑关联 account_users.id
+  friend_user_id BIGINT UNSIGNED NOT NULL,             -- 好友用户，逻辑关联 account_users.id
+  remark         VARCHAR(64) NOT NULL DEFAULT '',      -- 业务备注：接口暂未开放设置
+  source         INT         NOT NULL DEFAULT 0,       -- 建立来源留痕，读取不依赖
+  created_at     DATETIME(3) NOT NULL,                 -- 扩展行创建时间（业务视角的关系建立时间）
+  updated_at     DATETIME(3) NOT NULL,
+  deleted_at     DATETIME(3) NULL,                     -- 软删；重新成为好友时复用同一行复活
+  UNIQUE KEY uk_owner_friend (owner_user_id, friend_user_id),
+  KEY idx_friend_user (friend_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+```
+
+- 列表读取以 IM 为准：只按当前页好友 ID 批量查本表，命中则覆盖 `remark`，未命中用 IM 备注；分页与 `total` 均来自 IM。
+- 写入：同意好友（双向）、拉黑（本人一侧）各留痕一行；删除好友、解除拉黑软删对应行；全部尽力而为，失败只记日志。
+- 不存在漂移：没有全量镜像，就没有回填与对账；绕过 business 直接改 IM 也不需要同步本地。
+- 本表不存昵称与头像，也不按 `account_users` 联结；需要业务属性筛选/统计时再在查询侧关联。
+
+### 7.8 `friend_blacks`（✅ 已建表，migration `000008`）
+
+黑名单业务扩展表：与好友表相互独立（拉黑不解除好友），语义与 §7.7 一致。
+
+```sql
+CREATE TABLE friend_blacks (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  owner_user_id BIGINT UNSIGNED NOT NULL,          -- 拉黑发起用户
+  black_user_id BIGINT UNSIGNED NOT NULL,          -- 被拉黑用户
+  source        INT         NOT NULL DEFAULT 0,    -- 来源留痕
+  created_at    DATETIME(3) NOT NULL,              -- 扩展行创建时间（业务受理时间）
+  updated_at    DATETIME(3) NOT NULL,
+  deleted_at    DATETIME(3) NULL,
+  UNIQUE KEY uk_owner_black (owner_user_id, black_user_id),
+  KEY idx_black_user (black_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+```
+
+- 黑名单列表完全走 IM，本表不参与组装；仅用于审计、风控（谁在何时拉黑了谁）与后续原因/备注类字段。
+
+### 7.9 `app_configs`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE app_configs (
@@ -1017,7 +1070,7 @@ CREATE TABLE app_configs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-### 7.8 `notifications`（⏳ 规划中，未建表）
+### 7.10 `notifications`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE notifications (
@@ -1033,7 +1086,7 @@ CREATE TABLE notifications (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-### 7.9 `audit_logs`（⏳ 规划中，未建表）
+### 7.11 `audit_logs`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE audit_logs (
@@ -1191,7 +1244,50 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 - 删除为软删并尽力删除对象；pending 分片上传执行 Abort；对象删除失败只记日志，由清理任务（⏳，按 `expires_at` / `status=deleted` / 残留 upload_id）回收。
 - 对象存储未配置时接口返回 9002，不影响服务启动。
 
-### 8.7 通知 `/notifications`（⏳ 规划中，未注册路由）
+### 8.7 好友 `/friends`（✅ 已实现，BFF 转发 goim 关系链 + 业务扩展表）
+
+关系链事实源在 goim（MongoDB），业务侧不做反向权威写入：申请收发与处理、删除好友、拉黑等写操作先调 IM，
+成功后只在扩展表留痕（`friend_relations` / `friend_blacks`），扩展写失败只记日志、不回滚 IM 结果。
+`internal/client/goim/relation.go` 封装 im-api 接口，`internal/adapter/im/relation.go` 把 im-api 业务码映射为
+`ports.IMFriendClient` 的端口错误（`IMFriendClient` 是 `ports.IMClient` 的子接口，好友域只依赖这个更窄的端口），
+`internal/service/friend` 做编排、扩展字段补全与错误码映射，
+`internal/repository/friend` 负责扩展表持久化。
+
+| 方法 | 路径 | 鉴权 | 说明 | 状态 |
+|---|---|---|---|---|
+| GET | `/friends` | 🔐 | 好友列表（page/pageSize，返回 total + items） | ✅ |
+| GET | `/friends/search` | 🔐 | 用户搜索：纯数字按 userID 精确、其余按昵称模糊；过滤自己 | ✅ |
+| GET | `/friends/applies` | 🔐 | 收到的好友申请（handleResult 0/1/-1） | ✅ |
+| GET | `/friends/applies/self` | 🔐 | 发出的好友申请 | ✅ |
+| POST | `/friends/applies` | 🔐 | 按 userID 发起好友申请（可带 message） | ✅ |
+| POST | `/friends/applies/response` | 🔐 | 处理申请：`agree=true` 同意、false 拒绝 | ✅ |
+| DELETE | `/friends/{userId}` | 🔐 | 删除好友关系（仅删除本人一侧） | ✅ |
+| GET | `/friends/blacks` | 🔐 | 黑名单列表 | ✅ |
+| POST | `/friends/blacks` | 🔐 | 拉黑用户（不自动解除好友） | ✅ |
+| DELETE | `/friends/blacks/{userId}` | 🔐 | 解除拉黑（记录不存在按幂等成功） | ✅ |
+
+实现约定（✅）：
+
+- 分页 `page` 缺省 1，`pageSize` 缺省 20、上限 100；超过上限返回 1001。
+- 目标 userID 必须是正整数且不能是自己；非法返回 1001，未在 IM 注册返回 1004。
+- 已是好友、申请已处理返回 1005；被对方拉黑返回 1003；好友关系不存在返回 1004。
+- 昵称搜索经 goim 直接作为正则执行，业务层拒绝 `\ ^ $ | ? * + ( ) [ ] { }` 等元字符，避免正则注入与遍历。
+- 搜索结果会过滤当前用户；`total` 仍是 IM 返回的匹配总数，不做扣减。
+- IM 未配置或调用失败统一返回 9002，好友功能不可用但不影响其它域。
+- 好友备注（`set_friend_remark`）暂不开放：`remark` 目前回显 IM 的备注；业务备注字段已在扩展表预留。
+
+扩展表语义（✅）：
+
+- 列表与分页**完全以 IM 为准**：好友/黑名单/申请的 `total`、排序、分页都由 goim 决定，本地不做镜像。
+- 好友列表额外按当前页好友 ID 批量查 `friend_relations`：命中且有非空 `remark` 则覆盖 IM 备注，
+  未命中或读取失败时回退 IM 数据（扩展字段是可选增强，不因数据库异常影响列表可用性）。
+- 写入仅为留痕：同意申请双向 upsert、拉黑本人一侧 upsert、删除好友/解除拉黑软删；全部尽力而为，
+  失败只记日志、不回滚 IM 结果。
+- 没有回填与对账：绕过 business 直接调用 goim 改动关系，本地无需同步也不会产生不一致；
+  本表只影响备注等业务字段。
+- 昵称与头像直接取 IM 返回（业务资料变更经既有 outbox 同步到 IM），不再关联 `account_users`。
+
+### 8.8 通知 `/notifications`（⏳ 规划中，未注册路由）
 
 | 方法 | 路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|---|
@@ -1201,7 +1297,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 首版行为：**不注册路由**；契约仅保留在文档中。当前未建 `notifications` 表。
 
-### 8.8 管理端 `/admin`（⏳ 规划中，未注册路由）
+### 8.9 管理端 `/admin`（⏳ 规划中，未注册路由）
 
 | 方法 | 路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|---|
@@ -1221,7 +1317,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 首版行为：**不注册任何管理端路由**（含登录）。运营如需紧急操作，先用 goim 现有接口与数据库脚本。
 
-### 8.9 会话 / 消息 / 关系 / 推送（❌ 委托 goim / ⏳ 业务扩展仅文档）
+### 8.10 会话 / 消息 / 关系 / 推送（❌ 委托 goim / ⏳ 业务扩展仅文档）
 
 **C 档：委托 goim，业务后端不注册路由（❌ 不做）**
 
@@ -1230,7 +1326,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 | 会话列表/详情/增量 | `/api/v1/conversation/*` | SDK 直接调用，服务端已实现 | ❌ 不做 |
 | 消息历史/拉取/已读 | `/api/v1/msg/pull_msg_by_seq`、`/msg/mark_*` | 客户端走 SDK，服务端按 seq 拉取 | ❌ 不做 |
 | 消息搜索 | `/api/v1/msg/search_msg` | 管理端/客服检索 | ❌ 不做 |
-| 好友/黑名单 | `/api/v1/relation/*` | 服务端已实现 | ❌ 不做 |
+| 好友/黑名单 | `/api/v1/relation/*` | 服务端已实现；业务侧 `/friends` 为 BFF 转发 + 业务扩展表（见 §8.7） | 🟡 BFF 已提供 |
 | 群组/群成员 | `/api/v1/group/*` | 服务端已实现 | ❌ 不做 |
 
 **B 档：业务扩展契约（⏳ 规划中，未注册路由）**
@@ -1249,7 +1345,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 这些 B 档路径统一使用**不与 goim 重叠的命名**（`conversation-ext`、`message-archive`、`push`、`report`），确保未来转正时客户端无需改路径。当前这些路由**一律未注册**。
 
-### 8.10 内部（✅ 独立端口，不在 `/biz-api/v1`）
+### 8.11 内部（✅ 独立端口，不在 `/biz-api/v1`）
 
 | 方法 | 路径 | 端口 | 说明 | 状态 |
 |---|---|---|---|---|

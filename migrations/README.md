@@ -25,7 +25,7 @@ Get-ChildItem migrations\*_common_*           # 通用表
 ```
 
 - 版本号：从 `000001` 起严格递增，不复用、不插队、不重排；
-- 域：`account`、`im`、`file`、`notification`、`admin`、`common`（`common` 表示跨域通用表）；
+- 域：`account`、`friend`、`im`、`file`、`notification`、`admin`、`common`（`common` 表示跨域通用表）；
 - 对象：表名或变更主题，使用下划线小写，如 `account_devices`、`account_client_configs`；
 - `up` 与 `down` 必须成对出现且版本号、域、对象一致。
 
@@ -49,6 +49,8 @@ Get-ChildItem migrations\*_common_*           # 通用表
 | 000004 | `000004_account_client_configs` | account | `client_configs` 客户端配置表 |
 | 000005 | `000005_file_objects` | file | `file_objects` 文件对象元数据表（含 `object_deleted_at` 与回收索引） |
 | 000006 | `000006_file_conversation` | file | `file_objects.conversation_id` 聊天资源会话绑定与索引 |
+| 000007 | `000007_friend_relations` | friend | `friend_relations` 好友业务扩展表（备注/来源留痕，非关系镜像） |
+| 000008 | `000008_friend_blacks` | friend | `friend_blacks` 黑名单业务扩展表（留痕/风控，非关系镜像） |
 
 新增迁移后请同步更新本表。未发布阶段允许直接修正已有迁移（如调整列类型）；一旦环境已执行过某版本，只允许新增版本，禁止修改历史脚本。
 
