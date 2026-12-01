@@ -27,7 +27,7 @@ func TestOpenAPIAccountContract(t *testing.T) {
 	require.Equal(t, "/biz-api/v1", mustMap(t, servers[0])["url"])
 
 	paths := mustMap(t, spec["paths"])
-	require.Len(t, paths, 34, "只允许描述 34 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8")
+	require.Len(t, paths, 42, "只允许描述 42 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8、群组 8")
 	for _, path := range []string{
 		"/account",
 		"/account/register",
@@ -63,6 +63,14 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"/friends/{userId}",
 		"/friends/blacks",
 		"/friends/blacks/{userId}",
+		"/groups",
+		"/groups/{id}",
+		"/groups/{id}/join",
+		"/groups/{id}/leave",
+		"/groups/{id}/members",
+		"/groups/{id}/members/{userId}",
+		"/groups/{id}/transfer",
+		"/groups/{id}/admins",
 	} {
 		require.Contains(t, paths, path)
 	}
@@ -116,6 +124,20 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"BlackListView",
 		"BlackListResult",
 		"AddBlackRequest",
+		"GroupCreateRequest",
+		"GroupUpdateRequest",
+		"GroupJoinRequest",
+		"GroupInviteRequest",
+		"GroupKickRequest",
+		"GroupTransferRequest",
+		"GroupAdminRequest",
+		"GroupView",
+		"GroupListView",
+		"GroupResult",
+		"GroupListResult",
+		"GroupMemberView",
+		"GroupMemberListView",
+		"GroupMemberListResult",
 		"ErrorResponse",
 	} {
 		require.Contains(t, schemas, name)
@@ -164,6 +186,19 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		{"/friends/blacks", "get"},
 		{"/friends/blacks", "post"},
 		{"/friends/blacks/{userId}", "delete"},
+		{"/groups", "post"},
+		{"/groups", "get"},
+		{"/groups/{id}", "get"},
+		{"/groups/{id}", "patch"},
+		{"/groups/{id}", "delete"},
+		{"/groups/{id}/join", "post"},
+		{"/groups/{id}/leave", "post"},
+		{"/groups/{id}/members", "get"},
+		{"/groups/{id}/members", "post"},
+		{"/groups/{id}/members/{userId}", "delete"},
+		{"/groups/{id}/transfer", "post"},
+		{"/groups/{id}/admins", "post"},
+		{"/groups/{id}/admins", "delete"},
 	}
 	for _, route := range authed {
 		op := mustMap(t, mustMap(t, paths[route.path])[route.method])

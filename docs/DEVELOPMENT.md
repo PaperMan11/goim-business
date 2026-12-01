@@ -882,7 +882,7 @@ goim-business/
 
 ---
 
-## 7. 数据模型（A 档已建 8 张表；B 档表仍为设计预留）
+## 7. 数据模型（A 档已建 9 张表；B 档表仍为设计预留）
 
 > 所有表：`id BIGINT UNSIGNED AUTO_INCREMENT` 主键；对前端与 IM 下发时由应用层转为字符串。
 > 时间列：`DATETIME(3)`，应用层统一写入 UTC。
@@ -1055,7 +1055,35 @@ CREATE TABLE friend_blacks (
 
 - 黑名单列表完全走 IM，本表不参与组装；仅用于审计、风控（谁在何时拉黑了谁）与后续原因/备注类字段。
 
-### 7.9 `app_configs`（⏳ 规划中，未建表）
+### 7.9 `group_extensions`（✅ 已建表，migration `000009`）
+
+群组业务扩展表：事实源在 goim（群资料、成员、角色），本表**不是群组镜像**，只存 business 独有的
+业务分类、组织架构映射与入群审批设置。
+
+```sql
+CREATE TABLE group_extensions (
+  group_id          VARCHAR(64)     NOT NULL COMMENT 'goim 群 ID（g_<id>/sg_<id>），逻辑主键',
+  owner_user_id     BIGINT UNSIGNED NOT NULL COMMENT '群主业务用户 ID，便于业务侧反查',
+  business_category TINYINT         NOT NULL DEFAULT 0 COMMENT '业务分类：0 未标记 / 1 内部团队 / 2 外部项目 / 3 客服群 / 4 通知群',
+  dept_id           BIGINT UNSIGNED NULL COMMENT '组织架构映射：关联部门 ID（可为空）',
+  business_note     VARCHAR(256)    NOT NULL DEFAULT '' COMMENT '业务用途说明',
+  join_approval     TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '入群是否需要业务侧额外审批（与 IM NeedVerification 解耦）',
+  created_at        DATETIME(3)     NOT NULL,
+  updated_at        DATETIME(3)     NOT NULL,
+  deleted_at        DATETIME(3)     NULL COMMENT '软删；群解散或业务侧清理时标记',
+  UNIQUE KEY uk_group (group_id),
+  KEY idx_owner (owner_user_id),
+  KEY idx_dept (dept_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='群组业务扩展表';
+```
+
+- 读取：群列表按当前页 `group_id` 批量查本表，详情按单个 `group_id` 查；命中则覆盖业务字段，
+  未命中或读取失败返回零值（`deptId` 为 `null`），不影响 IM 数据的可用性。
+- 写入：建群 upsert、改资料按需 upsert、转让群主同步 `owner_user_id`、解散群软删；全部尽力而为，失败只记日志。
+- 不存在漂移：没有全量镜像，就没有回填与对账；绕过 business 直接改 IM 群组也不需要同步本地。
+- 本表不存群名、群头像与成员，也不与 `account_users` 建外键；成员昵称/头像在读取时批量关联账号资料。
+
+### 7.10 `app_configs`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE app_configs (
@@ -1070,7 +1098,7 @@ CREATE TABLE app_configs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-### 7.10 `notifications`（⏳ 规划中，未建表）
+### 7.11 `notifications`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE notifications (
@@ -1086,7 +1114,7 @@ CREATE TABLE notifications (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-### 7.11 `audit_logs`（⏳ 规划中，未建表）
+### 7.12 `audit_logs`（⏳ 规划中，未建表）
 
 ```sql
 CREATE TABLE audit_logs (
@@ -1287,7 +1315,49 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
   本表只影响备注等业务字段。
 - 昵称与头像直接取 IM 返回（业务资料变更经既有 outbox 同步到 IM），不再关联 `account_users`。
 
-### 8.8 通知 `/notifications`（⏳ 规划中，未注册路由）
+### 8.8 群组 `/groups`（✅ 已实现，BFF 转发 goim 群组 + 业务扩展表）
+
+群与成员事实源在 goim，业务侧不做反向权威写入：建群、改资料、邀请/踢人、转让群主、角色调整、解散等
+写操作先调 IM，成功后只在 `group_extensions` 留痕，扩展写失败只记日志、不回滚 IM 结果。
+`internal/client/goim/group.go` 封装 im-api 群组接口，`internal/adapter/im/group.go` 把 im-api 业务码映射为
+`ports.IMGroupClient` 的端口错误（`IMGroupClient` 是 `ports.IMClient` 的子接口，群组域只依赖这个更窄的端口），
+`internal/service/group` 做编排、扩展字段补全与错误码映射，`internal/repository/group` 负责扩展表持久化。
+
+| 方法 | 路径 | 鉴权 | 说明 | 状态 |
+|---|---|---|---|---|
+| POST | `/groups` | 🔐 | 建群（初始成员/管理员 + 业务扩展字段） | ✅ |
+| GET | `/groups` | 🔐 | 我加入的群（page/pageSize，返回 total + items） | ✅ |
+| GET | `/groups/{id}` | 🔐 | 群详情 | ✅ |
+| PATCH | `/groups/{id}` | 🔐 | 更新群资料与业务扩展字段（全部可选） | ✅ |
+| DELETE | `/groups/{id}` | 🔐 | 解散群（仅群主） | ✅ |
+| POST | `/groups/{id}/join` | 🔐 | 申请/加入群（请求体可为空） | ✅ |
+| POST | `/groups/{id}/leave` | 🔐 | 退出群 | ✅ |
+| GET | `/groups/{id}/members` | 🔐 | 群成员列表（keyword 在业务侧过滤） | ✅ |
+| POST | `/groups/{id}/members` | 🔐 | 批量邀请入群 | ✅ |
+| DELETE | `/groups/{id}/members/{userId}` | 🔐 | 移除群成员 | ✅ |
+| POST | `/groups/{id}/transfer` | 🔐 | 转让群主 | ✅ |
+| POST | `/groups/{id}/admins` | 🔐 | 设置管理员（roleLevel=1） | ✅ |
+| DELETE | `/groups/{id}/admins` | 🔐 | 解除管理员（roleLevel=0） | ✅ |
+
+实现约定（✅）：
+
+- `groupID` 是 goim 生成的字符串主键（`g_<id>` / `sg_<id>`），业务侧不做数字解析与二次生成。
+- 分页 `page` 缺省 1，`pageSize` 缺省 20、上限 100；超过上限返回 1001。
+- 单次 `userIDs` / `memberUserIDs` / `invitedUserIDs` 上限 50，userId 必须是纯数字。
+- 群不存在或已解散返回 1004，无权限或不是群成员返回 1003，IM 未配置或调用失败返回 9002。
+- 管理员设置复用 `set_group_member_info` 的 `roleLevel` 字段，不单独建表。
+
+扩展表语义（✅）：
+
+- 群列表/详情**完全以 IM 为准**：`total`、排序、分页都由 goim 决定，本地不做镜像。
+- 业务字段（`businessCategory/deptId/businessNote/joinApproval`）按 `group_id` 批量补全，读取失败降级为零值。
+- 写入仅为留痕：建群 upsert、转让群主更新 `owner_user_id`、解散软删；全部尽力而为。
+- 成员昵称与头像优先取业务侧账号资料（`ports.UserProfileReader`，由账号仓储适配），账号资料缺失时回退 IM 群名片；
+  因此与 IM 客户端的群昵称可能不同。
+- 成员搜索在业务侧完成：goim 的 `keyword` 匹配的是群名片且不分页切片，故业务侧拉全量成员后
+  按业务昵称（纯数字同时匹配 userId）过滤并分页，`total` 为过滤后的数量。
+
+### 8.9 通知 `/notifications`（⏳ 规划中，未注册路由）
 
 | 方法 | 路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|---|
@@ -1297,7 +1367,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 首版行为：**不注册路由**；契约仅保留在文档中。当前未建 `notifications` 表。
 
-### 8.9 管理端 `/admin`（⏳ 规划中，未注册路由）
+### 8.10 管理端 `/admin`（⏳ 规划中，未注册路由）
 
 | 方法 | 路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|---|
@@ -1317,7 +1387,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 首版行为：**不注册任何管理端路由**（含登录）。运营如需紧急操作，先用 goim 现有接口与数据库脚本。
 
-### 8.10 会话 / 消息 / 关系 / 推送（❌ 委托 goim / ⏳ 业务扩展仅文档）
+### 8.11 会话 / 消息 / 关系 / 推送（❌ 委托 goim / ⏳ 业务扩展仅文档）
 
 **C 档：委托 goim，业务后端不注册路由（❌ 不做）**
 
@@ -1345,7 +1415,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 这些 B 档路径统一使用**不与 goim 重叠的命名**（`conversation-ext`、`message-archive`、`push`、`report`），确保未来转正时客户端无需改路径。当前这些路由**一律未注册**。
 
-### 8.11 内部（✅ 独立端口，不在 `/biz-api/v1`）
+### 8.12 内部（✅ 独立端口，不在 `/biz-api/v1`）
 
 | 方法 | 路径 | 端口 | 说明 | 状态 |
 |---|---|---|---|---|

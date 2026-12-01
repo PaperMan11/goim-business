@@ -1,0 +1,700 @@
+// Package group 实现群组管理域：群 CRUD、成员管理、群主/管理员管理。
+// 群组事实源与成员列表都以 goim 为准，本域只做参数校验、编排、错误码映射；
+// 本地表 group_extensions 仅存业务元数据（分类、组织映射、入群审批），不做群组镜像。
+package group
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	domain "goim-business/internal/domain/group"
+	"goim-business/internal/pkg/errcode"
+	"goim-business/internal/pkg/logger"
+	"goim-business/internal/pkg/timex"
+	"goim-business/internal/service/ports"
+	"goim-business/internal/types"
+)
+
+const (
+	defaultPageSize    = 20
+	maxPageSize        = 100
+	maxGroupNameLen    = 64
+	maxNotificationLen = 256
+	maxIntroductionLen = 1024
+	maxBusinessNoteLen = 256
+	maxUserIDsPerOp    = 50
+)
+
+// Service 是群组管理域服务。
+type Service struct {
+	groups     ports.IMGroupClient
+	extensions domain.Repository
+	// profiles 读取业务侧用户公开资料，用于覆盖 IM 返回的群名片（昵称/头像可能为空或不一致）。
+	profiles ports.UserProfileReader
+	// avatarURL 把头像对象 key 解析为公开访问 URL；可为 nil（此时仅接受已是 http(s) 的地址）。
+	avatarURL func(string) string
+	log       logger.Logger
+	now       func() time.Time
+}
+
+// NewService 构造群组管理服务。
+func NewService(groups ports.IMGroupClient, extensions domain.Repository, profiles ports.UserProfileReader, avatarURL func(string) string, log logger.Logger) *Service {
+	return &Service{
+		groups:     groups,
+		extensions: extensions,
+		profiles:   profiles,
+		avatarURL:  avatarURL,
+		now:        timex.Now,
+		log:        log,
+	}
+}
+
+// Create 创建群并尽力写入本地业务扩展行。
+func (s *Service) Create(ctx context.Context, userID int64, in types.GroupCreateRequest) (*types.GroupView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	if err := validateCreate(&in); err != nil {
+		return nil, err
+	}
+	info, err := s.groups.CreateGroup(ctx,
+		strings.TrimSpace(in.GroupName),
+		strings.TrimSpace(in.Notification),
+		strings.TrimSpace(in.Introduction),
+		strings.TrimSpace(in.FaceURL),
+		in.MemberUserIDs, in.AdminUserIDs,
+		formatUserID(userID),
+		in.GroupType, in.NeedVerification,
+	)
+	if err != nil {
+		return nil, s.groupErr("创建群", err)
+	}
+	// 写业务扩展行：尽力而为，失败只记日志。
+	s.recordExtension(ctx, info.GroupID, userID, in.BusinessCategory, in.DeptID,
+		strings.TrimSpace(in.BusinessNote), in.JoinApproval)
+	return &types.GroupView{
+		GroupID:          info.GroupID,
+		GroupName:        info.GroupName,
+		Notification:     info.Notification,
+		Introduction:     info.Introduction,
+		FaceURL:          info.FaceURL,
+		OwnerUserID:      info.OwnerUserID,
+		CreateTime:       info.CreateTime,
+		MemberCount:      info.MemberCount,
+		GroupType:        info.GroupType,
+		NeedVerification: info.NeedVerification,
+		BusinessCategory: in.BusinessCategory,
+		DeptID:           in.DeptID,
+		BusinessNote:     strings.TrimSpace(in.BusinessNote),
+		JoinApproval:     in.JoinApproval,
+	}, nil
+}
+
+// List 分页查询当前用户加入的群，按 group_id 批量补业务扩展字段。
+func (s *Service) List(ctx context.Context, userID int64, page, size int32) (*types.GroupListView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	page, size, err := normalizePage(page, size)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.groups.GetJoinedGroupList(ctx, formatUserID(userID), page, size)
+	if err != nil {
+		return nil, s.groupErr("查询群列表", err)
+	}
+	exts := s.localExtensions(ctx, collectGroupIDs(result.Items))
+	items := make([]types.GroupView, 0, len(result.Items))
+	for _, g := range result.Items {
+		ext := exts[g.GroupID]
+		items = append(items, types.GroupView{
+			GroupID:          g.GroupID,
+			GroupName:        g.GroupName,
+			Notification:     g.Notification,
+			Introduction:     g.Introduction,
+			FaceURL:          g.FaceURL,
+			OwnerUserID:      g.OwnerUserID,
+			CreateTime:       g.CreateTime,
+			MemberCount:      g.MemberCount,
+			GroupType:        g.GroupType,
+			NeedVerification: g.NeedVerification,
+			BusinessCategory: ext.BusinessCategory,
+			DeptID:           ext.DeptID,
+			BusinessNote:     ext.BusinessNote,
+			JoinApproval:     ext.JoinApproval,
+		})
+	}
+	return &types.GroupListView{Total: result.Total, Items: items}, nil
+}
+
+// Get 查询群详情，按 group_id 补业务扩展字段。
+func (s *Service) Get(ctx context.Context, userID int64, groupID string) (*types.GroupView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	infos, err := s.groups.GetGroupsInfo(ctx, []string{groupID})
+	if err != nil {
+		return nil, s.groupErr("查询群详情", err)
+	}
+	if len(infos) == 0 {
+		return nil, errcode.ErrNotFound.WithMessage("群组不存在")
+	}
+	g := infos[0]
+	ext := s.localExtension(ctx, groupID)
+	return &types.GroupView{
+		GroupID:          g.GroupID,
+		GroupName:        g.GroupName,
+		Notification:     g.Notification,
+		Introduction:     g.Introduction,
+		FaceURL:          g.FaceURL,
+		OwnerUserID:      g.OwnerUserID,
+		CreateTime:       g.CreateTime,
+		MemberCount:      g.MemberCount,
+		GroupType:        g.GroupType,
+		NeedVerification: g.NeedVerification,
+		BusinessCategory: ext.BusinessCategory,
+		DeptID:           ext.DeptID,
+		BusinessNote:     ext.BusinessNote,
+		JoinApproval:     ext.JoinApproval,
+	}, nil
+}
+
+// Update 更新群资料（IM 侧 + 本地业务扩展字段按需更新）。
+func (s *Service) Update(ctx context.Context, userID int64, groupID string, in types.GroupUpdateRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := validateUpdate(&in); err != nil {
+		return err
+	}
+	// IM 侧：只要有可写字段就调用。
+	if in.GroupName != nil || in.Notification != nil || in.Introduction != nil || in.FaceURL != nil || in.NeedVerification != nil {
+		name, notification, introduction, faceURL := derefStr(in.GroupName), derefStr(in.Notification), derefStr(in.Introduction), derefStr(in.FaceURL)
+		if err := s.groups.SetGroupInfo(ctx, groupID, name, notification, introduction, faceURL, in.NeedVerification); err != nil {
+			return s.groupErr("更新群资料", err)
+		}
+	}
+	// 本地扩展字段：只要有更新就写。
+	if in.BusinessCategory != nil || in.DeptID != nil || in.BusinessNote != nil || in.JoinApproval != nil {
+		// 先读现有的，不存在就新建空的。
+		ext, err := s.extensions.GetByGroupID(ctx, groupID)
+		if err != nil {
+			s.log.Errorf("群扩展字段读取失败: groupID=%s, err=%v", groupID, err)
+			// 读失败时仍尝试写——更新路径假设调用方有权限。
+		}
+		if ext == nil {
+			// 需要 ownerUserID：先查 IM。
+			infos, err := s.groups.GetGroupsInfo(ctx, []string{groupID})
+			if err != nil || len(infos) == 0 {
+				return nil // IM 已成功，扩展字段尽力而为
+			}
+			ownerID, _ := parseUserID(infos[0].OwnerUserID)
+			ext = &domain.Extension{GroupID: groupID, OwnerUserID: ownerID}
+		}
+		at := s.now()
+		if in.BusinessCategory != nil {
+			ext.BusinessCategory = *in.BusinessCategory
+		}
+		if in.DeptID != nil {
+			ext.DeptID = in.DeptID
+		}
+		if in.BusinessNote != nil {
+			ext.BusinessNote = strings.TrimSpace(*in.BusinessNote)
+		}
+		if in.JoinApproval != nil {
+			ext.JoinApproval = *in.JoinApproval
+		}
+		ext.CreatedAt = at
+		ext.UpdatedAt = at
+		if err := s.extensions.Upsert(ctx, ext); err != nil {
+			s.log.Errorf("群扩展字段写入失败: groupID=%s, err=%v", groupID, err)
+		}
+	}
+	return nil
+}
+
+// Dismiss 解散群并尽力清理本地扩展行。
+func (s *Service) Dismiss(ctx context.Context, userID int64, groupID string) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.groups.DismissGroup(ctx, groupID); err != nil {
+		return s.groupErr("解散群", err)
+	}
+	if _, err := s.extensions.SoftDelete(ctx, groupID, s.now()); err != nil {
+		s.log.Errorf("群扩展行清理失败: groupID=%s, err=%v", groupID, err)
+	}
+	return nil
+}
+
+// Join 申请/加入群。
+func (s *Service) Join(ctx context.Context, userID int64, groupID string, req types.GroupJoinRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	reqMsg := strings.TrimSpace(req.ReqMessage)
+	if err := s.groups.JoinGroup(ctx, groupID, reqMsg, 0); err != nil {
+		return s.groupErr("加入群", err)
+	}
+	return nil
+}
+
+// Leave 退出群。
+func (s *Service) Leave(ctx context.Context, userID int64, groupID string) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.groups.QuitGroup(ctx, groupID, formatUserID(userID)); err != nil {
+		return s.groupErr("退出群", err)
+	}
+	return nil
+}
+
+// ListMembers 分页查询群成员。
+// 成员事实（谁在群内、角色、入群时间、禁言）以 goim 为准；昵称/头像与关键词搜索都以 biz 账号资料为准
+// （goim 匹配的是群名片 member.Nickname，可能为空或与业务资料不一致），故关键词过滤与分页都在 biz 侧完成。
+func (s *Service) ListMembers(ctx context.Context, userID int64, groupID string, page, size int32, keyword string) (*types.GroupMemberListView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	page, size, err := normalizePage(page, size)
+	if err != nil {
+		return nil, err
+	}
+	keyword = strings.TrimSpace(keyword)
+	if len([]rune(keyword)) > 64 {
+		return nil, errcode.ErrInvalidParam.WithMessage("keyword 超出长度上限")
+	}
+	// 不传 keyword：goim 当前返回全量成员且不做分页切片，过滤与分页统一放到 biz 侧用业务昵称处理。
+	result, err := s.groups.GetGroupMemberList(ctx, groupID, page, size, "")
+	if err != nil {
+		return nil, s.groupErr("查询群成员", err)
+	}
+	items := s.enrichMembers(ctx, result.Items)
+	if keyword != "" {
+		items = filterMembersByKeyword(items, keyword)
+	}
+	total := int32(len(items))
+	return &types.GroupMemberListView{Total: total, Items: paginateMembers(items, page, size)}, nil
+}
+
+// Invite 批量邀请用户入群。
+func (s *Service) Invite(ctx context.Context, userID int64, groupID string, in types.GroupInviteRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := validateUserIDs(in.InvitedUserIDs); err != nil {
+		return err
+	}
+	if err := s.groups.InviteUserToGroup(ctx, groupID, in.InvitedUserIDs, strings.TrimSpace(in.Reason)); err != nil {
+		return s.groupErr("邀请入群", err)
+	}
+	return nil
+}
+
+// Kick 踢人（支持 reason）。
+func (s *Service) Kick(ctx context.Context, userID int64, groupID, target string, in types.GroupKickRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return errcode.ErrInvalidParam.WithMessage("userId 不能为空")
+	}
+	if _, ok := parseUserID(target); !ok {
+		return errcode.ErrInvalidParam.WithMessage("userId 格式非法")
+	}
+	if err := s.groups.KickGroupMember(ctx, groupID, []string{target}, strings.TrimSpace(in.Reason)); err != nil {
+		return s.groupErr("踢人", err)
+	}
+	return nil
+}
+
+// Transfer 转让群主。
+func (s *Service) Transfer(ctx context.Context, userID int64, groupID string, in types.GroupTransferRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	newOwner := strings.TrimSpace(in.NewOwnerUserID)
+	if _, ok := parseUserID(newOwner); !ok {
+		return errcode.ErrInvalidParam.WithMessage("newOwnerUserID 格式非法")
+	}
+	if err := s.groups.TransferGroup(ctx, groupID, formatUserID(userID), newOwner); err != nil {
+		return s.groupErr("转让群主", err)
+	}
+	// 更新本地扩展行 ownerUserID。
+	ext, err := s.extensions.GetByGroupID(ctx, groupID)
+	if err == nil && ext != nil {
+		ownerID, _ := parseUserID(newOwner)
+		ext.OwnerUserID = ownerID
+		ext.UpdatedAt = s.now()
+		if err := s.extensions.Upsert(ctx, ext); err != nil {
+			s.log.Errorf("群扩展行 owner 更新失败: groupID=%s, err=%v", groupID, err)
+		}
+	}
+	return nil
+}
+
+// AddAdmins 批量设置群管理员（roleLevel=1）。
+func (s *Service) AddAdmins(ctx context.Context, userID int64, groupID string, in types.GroupAdminRequest) error {
+	return s.setAdmins(ctx, userID, groupID, in.UserIDs, true)
+}
+
+// RemoveAdmins 批量解除群管理员（roleLevel=0）。
+func (s *Service) RemoveAdmins(ctx context.Context, userID int64, groupID string, in types.GroupAdminRequest) error {
+	return s.setAdmins(ctx, userID, groupID, in.UserIDs, false)
+}
+
+func (s *Service) setAdmins(ctx context.Context, _ int64, groupID string, userIDs []string, isAdmin bool) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := validateUserIDs(userIDs); err != nil {
+		return err
+	}
+	roleLevel := int32(1)
+	if !isAdmin {
+		roleLevel = 0
+	}
+	for _, uid := range userIDs {
+		if err := s.groups.SetGroupMemberRole(ctx, groupID, uid, roleLevel); err != nil {
+			return s.groupErr("更新群成员角色", err)
+		}
+	}
+	return nil
+}
+
+// ensureEnabled 在 IM 未配置时快速失败。
+func (s *Service) ensureEnabled() error {
+	if s.groups == nil || !s.groups.Enabled() {
+		return errcode.ErrDependency.WithMessage("IM 未启用，群组功能不可用")
+	}
+	return nil
+}
+
+// groupErr 把端口错误映射为稳定的业务错误码。
+func (s *Service) groupErr(op string, err error) error {
+	switch {
+	case errors.Is(err, ports.ErrGroupDisabled):
+		return errcode.ErrDependency.WithMessage("IM 未启用，群组功能不可用")
+	case errors.Is(err, ports.ErrGroupNotFound), errors.Is(err, ports.ErrGroupDismissed), errors.Is(err, ports.ErrGroupAlreadyDismissed):
+		return errcode.ErrNotFound.WithMessage("群组不存在或已解散")
+	case errors.Is(err, ports.ErrGroupNotMember):
+		return errcode.ErrForbidden.WithMessage("不是群成员")
+	case errors.Is(err, ports.ErrGroupForbidden):
+		return errcode.ErrForbidden
+	case errors.Is(err, ports.ErrGroupInvalidParam):
+		return errcode.ErrInvalidParam
+	case errors.Is(err, ports.ErrGroupMuted):
+		return errcode.ErrForbidden.WithMessage("群组已被全员禁言")
+	case errors.Is(err, ports.ErrGroupMemberMuted):
+		return errcode.ErrForbidden.WithMessage("成员已被禁言")
+	case errors.Is(err, ports.ErrGroupRequestHandled):
+		return errcode.ErrConflict.WithMessage("入群申请已处理")
+	default:
+		s.log.Errorf("群组服务调用失败: op=%s, err=%v", op, err)
+		return errcode.ErrDependency
+	}
+}
+
+// localExtensions 按群 ID 批量读取本地业务扩展字段；未命中时返回空值对象。
+// 扩展表是可选增强，读取失败只记日志、返回空值，不影响列表可用性。
+func (s *Service) localExtensions(ctx context.Context, groupIDs []string) map[string]domain.Extension {
+	result := make(map[string]domain.Extension, len(groupIDs))
+	for _, id := range groupIDs {
+		result[id] = domain.Extension{GroupID: id}
+	}
+	if len(groupIDs) == 0 {
+		return result
+	}
+	exts, err := s.extensions.ListByGroupIDs(ctx, groupIDs)
+	if err != nil {
+		s.log.Errorf("群扩展字段批量读取失败: err=%v", err)
+		return result
+	}
+	for _, ext := range exts {
+		result[ext.GroupID] = *ext
+	}
+	return result
+}
+
+// localExtension 按单个群 ID 读取业务扩展字段；未命中返回零值对象。
+func (s *Service) localExtension(ctx context.Context, groupID string) domain.Extension {
+	ext, err := s.extensions.GetByGroupID(ctx, groupID)
+	if err != nil {
+		s.log.Errorf("群扩展字段读取失败: groupID=%s, err=%v", groupID, err)
+		return domain.Extension{GroupID: groupID}
+	}
+	if ext == nil {
+		return domain.Extension{GroupID: groupID}
+	}
+	return *ext
+}
+
+// localProfiles 批量读取当前页成员的业务侧公开资料，用于覆盖 IM 群名片。
+// 资料读取是可选增强：失败只记日志、返回空 map，列表仍以 IM 值兜底。
+func (s *Service) localProfiles(ctx context.Context, members []ports.GroupMember) map[int64]ports.UserPublicProfile {
+	if s.profiles == nil {
+		return nil
+	}
+	ids := make([]int64, 0, len(members))
+	seen := make(map[int64]struct{}, len(members))
+	for _, m := range members {
+		id, ok := parseUserID(m.UserID)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	profiles, err := s.profiles.GetByIDs(ctx, ids)
+	if err != nil {
+		s.log.Errorf("群成员业务资料读取失败: err=%v", err)
+		return nil
+	}
+	out := make(map[int64]ports.UserPublicProfile, len(profiles))
+	for _, p := range profiles {
+		out[p.UserID] = p
+	}
+	return out
+}
+
+// resolveAvatarURL 把头像 key 解析为公开访问 URL；已是 http(s) 地址时原样返回。
+func (s *Service) resolveAvatarURL(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if strings.HasPrefix(key, "http://") || strings.HasPrefix(key, "https://") {
+		return key
+	}
+	if s.avatarURL == nil {
+		return ""
+	}
+	return s.avatarURL(key)
+}
+
+// enrichMembers 用业务侧账号资料覆盖成员的昵称/头像；biz 未命中时回退 IM 群名片值。
+func (s *Service) enrichMembers(ctx context.Context, members []ports.GroupMember) []types.GroupMemberView {
+	profiles := s.localProfiles(ctx, members)
+	items := make([]types.GroupMemberView, 0, len(members))
+	for _, m := range members {
+		nickname, faceURL := m.Nickname, m.FaceURL
+		if uid, ok := parseUserID(m.UserID); ok {
+			if p, hit := profiles[uid]; hit {
+				if p.Nickname != "" {
+					nickname = p.Nickname
+				}
+				if url := s.resolveAvatarURL(p.AvatarKey); url != "" {
+					faceURL = url
+				}
+			}
+		}
+		items = append(items, types.GroupMemberView{
+			UserID:      m.UserID,
+			Nickname:    nickname,
+			FaceURL:     faceURL,
+			RoleLevel:   m.RoleLevel,
+			JoinTime:    m.JoinTime,
+			JoinSource:  m.JoinSource,
+			MuteEndTime: m.MuteEndTime,
+		})
+	}
+	return items
+}
+
+// filterMembersByKeyword 用业务侧昵称做大小写不敏感的包含匹配；纯数字关键词同时匹配 userID。
+func filterMembersByKeyword(items []types.GroupMemberView, keyword string) []types.GroupMemberView {
+	kw := strings.ToLower(keyword)
+	matchUserID := userIDPattern.MatchString(keyword)
+	filtered := make([]types.GroupMemberView, 0, len(items))
+	for _, item := range items {
+		if strings.Contains(strings.ToLower(item.Nickname), kw) {
+			filtered = append(filtered, item)
+			continue
+		}
+		if matchUserID && strings.Contains(item.UserID, keyword) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+// paginateMembers 按页码/页大小切片；越界返回空切片。
+func paginateMembers(items []types.GroupMemberView, page, size int32) []types.GroupMemberView {
+	start := int((page - 1) * size)
+	if start >= len(items) {
+		return []types.GroupMemberView{}
+	}
+	end := start + int(size)
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[start:end]
+}
+
+// recordExtension 尽力写入一条业务扩展行。
+func (s *Service) recordExtension(ctx context.Context, groupID string, ownerUserID int64, cat int8, deptID *int64, note string, approval bool) {
+	at := s.now()
+	if err := s.extensions.Upsert(ctx, &domain.Extension{
+		GroupID:          groupID,
+		OwnerUserID:      ownerUserID,
+		BusinessCategory: cat,
+		DeptID:           deptID,
+		BusinessNote:     note,
+		JoinApproval:     approval,
+		CreatedAt:        at,
+		UpdatedAt:        at,
+	}); err != nil {
+		s.log.Errorf("群扩展行写入失败: groupID=%s, err=%v", groupID, err)
+	}
+}
+
+func collectGroupIDs(groups []ports.GroupInfo) []string {
+	ids := make([]string, 0, len(groups))
+	for _, g := range groups {
+		ids = append(ids, g.GroupID)
+	}
+	return ids
+}
+
+func validateCreate(in *types.GroupCreateRequest) error {
+	name := strings.TrimSpace(in.GroupName)
+	if name == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupName 不能为空")
+	}
+	if len([]rune(name)) > maxGroupNameLen {
+		return errcode.ErrInvalidParam.WithMessage("groupName 超出长度上限")
+	}
+	if len([]rune(strings.TrimSpace(in.Notification))) > maxNotificationLen {
+		return errcode.ErrInvalidParam.WithMessage("notification 超出长度上限")
+	}
+	if len([]rune(strings.TrimSpace(in.Introduction))) > maxIntroductionLen {
+		return errcode.ErrInvalidParam.WithMessage("introduction 超出长度上限")
+	}
+	if err := validateUserIDs(in.MemberUserIDs); err != nil {
+		return err
+	}
+	if err := validateUserIDs(in.AdminUserIDs); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateUpdate(in *types.GroupUpdateRequest) error {
+	if in.GroupName != nil {
+		name := strings.TrimSpace(*in.GroupName)
+		if name == "" {
+			return errcode.ErrInvalidParam.WithMessage("groupName 不能为空")
+		}
+		if len([]rune(name)) > maxGroupNameLen {
+			return errcode.ErrInvalidParam.WithMessage("groupName 超出长度上限")
+		}
+	}
+	if in.Notification != nil && len([]rune(strings.TrimSpace(*in.Notification))) > maxNotificationLen {
+		return errcode.ErrInvalidParam.WithMessage("notification 超出长度上限")
+	}
+	if in.Introduction != nil && len([]rune(strings.TrimSpace(*in.Introduction))) > maxIntroductionLen {
+		return errcode.ErrInvalidParam.WithMessage("introduction 超出长度上限")
+	}
+	if in.BusinessNote != nil && len([]rune(strings.TrimSpace(*in.BusinessNote))) > maxBusinessNoteLen {
+		return errcode.ErrInvalidParam.WithMessage("businessNote 超出长度上限")
+	}
+	return nil
+}
+
+var userIDPattern = regexp.MustCompile(`^\d+$`)
+
+func validateUserIDs(ids []string) error {
+	if len(ids) > maxUserIDsPerOp {
+		return errcode.ErrInvalidParam.WithMessage("userIDs 超出数量上限")
+	}
+	for _, id := range ids {
+		if !userIDPattern.MatchString(strings.TrimSpace(id)) {
+			return errcode.ErrInvalidParam.WithMessage("userId 格式非法")
+		}
+	}
+	return nil
+}
+
+func normalizePage(page, size int32) (int32, int32, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if size <= 0 {
+		size = defaultPageSize
+	}
+	if size > maxPageSize {
+		return 0, 0, errcode.ErrInvalidParam.WithMessage("pageSize 超出上限 100")
+	}
+	return page, size, nil
+}
+
+func parseUserID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+func formatUserID(userID int64) string {
+	return strconv.FormatInt(userID, 10)
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(*p)
+}

@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	accountadapter "goim-business/internal/adapter/account"
 	imadapter "goim-business/internal/adapter/im"
 	"goim-business/internal/cache"
 	"goim-business/internal/client/goim"
@@ -29,11 +30,13 @@ import (
 	clientconfigrepo "goim-business/internal/repository/clientconfig"
 	filerepo "goim-business/internal/repository/file"
 	friendrepo "goim-business/internal/repository/friend"
+	grouprepo "goim-business/internal/repository/group"
 	outboxrepo "goim-business/internal/repository/outbox"
 	"goim-business/internal/service/account"
 	clientconfigsvc "goim-business/internal/service/clientconfig"
 	filesvc "goim-business/internal/service/file"
 	friendsvc "goim-business/internal/service/friend"
+	groupsvc "goim-business/internal/service/group"
 )
 
 // App 是进程级应用容器：持有配置、基础设施连接与业务服务。
@@ -65,6 +68,9 @@ type App struct {
 	// FriendRelations 是好友与黑名单业务扩展仓储。
 	FriendRelations *friendrepo.Repo
 
+	// GroupExtensions 是群组业务扩展仓储。
+	GroupExtensions *grouprepo.Repo
+
 	// 基础设施。
 	SessionCache *cache.SessionCache
 	IMTokenCache *cache.IMTokenCache
@@ -78,6 +84,7 @@ type App struct {
 	ClientConfigService *clientconfigsvc.Service
 	FileService         *filesvc.Service
 	FriendService       *friendsvc.Service
+	GroupService        *groupsvc.Service
 }
 
 // NewApp 装配数据库、Redis、仓储、缓存与业务服务。
@@ -119,6 +126,8 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		Files:         filerepo.New(db),
 		// 好友与黑名单业务扩展：事实源在 goim，本仓储只存备注与来源留痕。
 		FriendRelations: friendrepo.New(db),
+		// 群组业务扩展：事实源在 goim，本仓储只存业务分类与组织映射。
+		GroupExtensions: grouprepo.New(db),
 		SessionCache:    cache.NewSessionCache(rdb, keyPrefix),
 		IMTokenCache:    cache.NewIMTokenCache(rdb, keyPrefix),
 		TokenIssuer: token.NewIssuer(
@@ -199,6 +208,9 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 
 	// 好友关系的事实源在 goim；业务侧只落备注等扩展字段，列表以 IM 为准。
 	a.FriendService = friendsvc.NewService(imAdapter, a.FriendRelations, log.Sugar())
+
+	// 群组管理的事实源在 goim；业务侧只落业务分类与组织映射，列表/成员以 IM 为准。
+	a.GroupService = groupsvc.NewService(imAdapter, a.GroupExtensions, accountadapter.NewProfileReader(a.Users), avatarURL, log.Sugar())
 
 	if cfg.Storage.Enabled() {
 		storageClient, err := s3.NewS3Client(ctx, &s3.Config{

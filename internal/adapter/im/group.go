@@ -1,0 +1,290 @@
+package im
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"goim-business/internal/client/goim"
+	"goim-business/internal/service/ports"
+)
+
+// 群组域 im-api 业务码（goim errx）。
+const (
+	codeGroupNoPermission     = 1002
+	codeGroupArgsError        = 1001
+	codeGroupIDNotFound       = 1201
+	codeGroupIDExisted        = 1202
+	codeGroupNotInGroup       = 1203
+	codeGroupDismissedAlready = 1204
+	codeGroupTypeNotSupport   = 1205
+	codeGroupRequestHandled   = 1206
+	codeGroupNotFound         = 1207
+	codeGroupMuted            = 1208
+	codeGroupMemberMuted      = 1209
+	codeGroupDismissed        = 1210
+	codeGroupUserNotFound     = 1101
+)
+
+// CreateGroup 封装 /group/create_group。
+func (c *Client) CreateGroup(ctx context.Context, name, notification, introduction, faceURL string, memberIDs, adminIDs []string, ownerUserID string, groupType, needVerification int32) (*ports.GroupInfo, error) {
+	if !c.Enabled() {
+		return nil, ports.ErrGroupDisabled
+	}
+	info, err := c.client.CreateGroup(ctx, goim.CreateGroupRequest{
+		GroupInfo: goim.CreateGroupInfo{
+			GroupName:        name,
+			Notification:     notification,
+			Introduction:     introduction,
+			FaceURL:          faceURL,
+			GroupType:        groupType,
+			NeedVerification: needVerification,
+		},
+		MemberUserIDs: memberIDs,
+		AdminUserIDs:  adminIDs,
+		OwnerUserID:   ownerUserID,
+	})
+	if err != nil {
+		return nil, mapGroupErr(err)
+	}
+	return toPortGroupInfo(info), nil
+}
+
+// GetJoinedGroupList 封装 /group/get_joined_group_list。
+func (c *Client) GetJoinedGroupList(ctx context.Context, userID string, page, size int32) (*ports.Page[ports.GroupInfo], error) {
+	if !c.Enabled() {
+		return nil, ports.ErrGroupDisabled
+	}
+	groups, total, err := c.client.GetJoinedGroupList(ctx, userID, page, size)
+	if err != nil {
+		return nil, mapGroupErr(err)
+	}
+	infos := make([]ports.GroupInfo, 0, len(groups))
+	for i := range groups {
+		infos = append(infos, *toPortGroupInfo(&groups[i]))
+	}
+	return &ports.Page[ports.GroupInfo]{Total: total, Items: infos}, nil
+}
+
+// GetGroupsInfo 封装 /group/get_groups_info。
+func (c *Client) GetGroupsInfo(ctx context.Context, groupIDs []string) ([]ports.GroupInfo, error) {
+	if !c.Enabled() {
+		return nil, ports.ErrGroupDisabled
+	}
+	groups, err := c.client.GetGroupsInfo(ctx, groupIDs)
+	if err != nil {
+		return nil, mapGroupErr(err)
+	}
+	infos := make([]ports.GroupInfo, 0, len(groups))
+	for i := range groups {
+		infos = append(infos, *toPortGroupInfo(&groups[i]))
+	}
+	return infos, nil
+}
+
+// SetGroupInfo 封装 /group/set_group_info。
+func (c *Client) SetGroupInfo(ctx context.Context, groupID, name, notification, introduction, faceURL string, needVerification *int32) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.SetGroupInfo(ctx, goim.SetGroupInfoRequest{
+		GroupID:          groupID,
+		GroupName:        name,
+		Notification:     notification,
+		Introduction:     introduction,
+		FaceURL:          faceURL,
+		NeedVerification: needVerification,
+	}))
+}
+
+// JoinGroup 封装 /group/join_group。
+func (c *Client) JoinGroup(ctx context.Context, groupID, reqMessage string, joinSource int32) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.JoinGroup(ctx, goim.JoinGroupRequest{
+		GroupID:    groupID,
+		ReqMessage: reqMessage,
+		JoinSource: joinSource,
+	}))
+}
+
+// QuitGroup 封装 /group/quit_group。
+func (c *Client) QuitGroup(ctx context.Context, groupID, userID string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.QuitGroup(ctx, groupID, userID))
+}
+
+// GetGroupMemberList 封装 /group/get_group_member_list。
+func (c *Client) GetGroupMemberList(ctx context.Context, groupID string, page, size int32, keyword string) (*ports.Page[ports.GroupMember], error) {
+	if !c.Enabled() {
+		return nil, ports.ErrGroupDisabled
+	}
+	members, total, err := c.client.GetGroupMemberList(ctx, groupID, page, size, keyword)
+	if err != nil {
+		return nil, mapGroupErr(err)
+	}
+	items := make([]ports.GroupMember, 0, len(members))
+	for i := range members {
+		m := members[i]
+		var muteEnd time.Time
+		if m.MuteEndTime > 0 {
+			muteEnd = parseGoimMs(m.MuteEndTime)
+		}
+		items = append(items, ports.GroupMember{
+			UserID:      m.UserID,
+			Nickname:    m.Nickname,
+			FaceURL:     m.FaceURL,
+			RoleLevel:   m.RoleLevel,
+			JoinTime:    parseGoimMs(m.JoinTime),
+			JoinSource:  m.JoinSource,
+			MuteEndTime: muteEnd,
+		})
+	}
+	return &ports.Page[ports.GroupMember]{Total: total, Items: items}, nil
+}
+
+// InviteUserToGroup 封装 /group/invite_user_to_group。
+func (c *Client) InviteUserToGroup(ctx context.Context, groupID string, userIDs []string, reason string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.InviteUserToGroup(ctx, goim.InviteUserToGroupRequest{
+		GroupID:        groupID,
+		InvitedUserIDs: userIDs,
+		Reason:         reason,
+	}))
+}
+
+// KickGroupMember 封装 /group/kick_group。
+func (c *Client) KickGroupMember(ctx context.Context, groupID string, userIDs []string, reason string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.KickGroupMember(ctx, goim.KickGroupMemberRequest{
+		GroupID:       groupID,
+		KickedUserIDs: userIDs,
+		Reason:        reason,
+	}))
+}
+
+// TransferGroup 封装 /group/transfer_group。
+func (c *Client) TransferGroup(ctx context.Context, groupID, oldOwnerUserID, newOwnerUserID string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.TransferGroup(ctx, goim.TransferGroupRequest{
+		GroupID:        groupID,
+		OldOwnerUserID: oldOwnerUserID,
+		NewOwnerUserID: newOwnerUserID,
+	}))
+}
+
+// DismissGroup 封装 /group/dismiss_group。
+func (c *Client) DismissGroup(ctx context.Context, groupID string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.DismissGroup(ctx, groupID, true))
+}
+
+// SetGroupMemberRole 封装 /group/set_group_member_info，只写 roleLevel。
+func (c *Client) SetGroupMemberRole(ctx context.Context, groupID, userID string, roleLevel int32) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	r := roleLevel
+	return mapGroupErr(c.client.SetGroupMemberInfo(ctx, goim.SetGroupMemberInfoRequest{
+		GroupID:   groupID,
+		UserID:    userID,
+		RoleLevel: &r,
+	}))
+}
+
+// MuteGroupMember 封装 /group/mute_group_member 与 cancel_mute_group_member。
+func (c *Client) MuteGroupMember(ctx context.Context, groupID, userID string, mutedSeconds uint32) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.MuteGroupMember(ctx, groupID, userID, mutedSeconds))
+}
+
+// MuteGroup / CancelMuteGroup 封装 /group/mute_group 与 cancel_mute_group。
+func (c *Client) MuteGroup(ctx context.Context, groupID string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.MuteGroup(ctx, groupID))
+}
+
+func (c *Client) CancelMuteGroup(ctx context.Context, groupID string) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	return mapGroupErr(c.client.CancelMuteGroup(ctx, groupID))
+}
+
+// mapGroupErr 把 im-api 群组域业务码映射为端口错误；未识别的错误原样返回。
+func mapGroupErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, goim.ErrDisabled) {
+		return ports.ErrGroupDisabled
+	}
+	var apiErr *goim.APIError
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	switch apiErr.Code {
+	case codeGroupArgsError:
+		return ports.ErrGroupInvalidParam
+	case codeGroupNoPermission:
+		return ports.ErrGroupForbidden
+	case codeGroupIDNotFound, codeGroupNotFound:
+		return ports.ErrGroupNotFound
+	case codeGroupIDExisted:
+		return ports.ErrGroupInvalidParam
+	case codeGroupNotInGroup:
+		return ports.ErrGroupNotMember
+	case codeGroupDismissedAlready, codeGroupDismissed:
+		return ports.ErrGroupDismissed
+	case codeGroupTypeNotSupport:
+		return ports.ErrGroupInvalidParam
+	case codeGroupRequestHandled:
+		return ports.ErrGroupRequestHandled
+	case codeGroupMuted:
+		return ports.ErrGroupMuted
+	case codeGroupMemberMuted:
+		return ports.ErrGroupMemberMuted
+	case codeGroupUserNotFound:
+		return ports.ErrGroupInvalidParam
+	default:
+		return err
+	}
+}
+
+func toPortGroupInfo(info *goim.GroupInfo) *ports.GroupInfo {
+	return &ports.GroupInfo{
+		GroupID:          info.GroupID,
+		GroupName:        info.GroupName,
+		Notification:     info.Notification,
+		Introduction:     info.Introduction,
+		FaceURL:          info.FaceURL,
+		OwnerUserID:      info.OwnerUserID,
+		CreateTime:       parseGoimMs(info.CreateTime),
+		MemberCount:      info.MemberCount,
+		GroupType:        info.GroupType,
+		NeedVerification: info.NeedVerification,
+	}
+}
+
+// parseGoimMs 把 goim 毫秒时间戳转 time.Time UTC，0 值返回零时间。
+func parseGoimMs(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}

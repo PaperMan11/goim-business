@@ -3,7 +3,7 @@ info:
   title: goim-business API
   version: 1.0.0
   description: |
-    goim-business 账号域、IM 凭证、用户资料、设备、客户端配置、文件直传（含分片上传）与好友关系的 OpenAPI 契约，只描述当前已注册的 37 个 operation（34 条路径）。
+    goim-business 账号域、IM 凭证、用户资料、设备、客户端配置、文件直传（含分片上传）、好友关系与群组管理的 OpenAPI 契约，只描述当前已注册的 50 个 operation（42 条路径）。
 
     **统一响应约定**：除 `GET /client-config` 命中 ETag 时返回 304 外，所有接口的 HTTP 状态码恒为 200，
     业务结果一律由响应体 `code` 判断：`0` 表示成功，非 `0` 为业务错误码，错误提示见 `msg`，`data` 可能为空或携带明细。
@@ -31,6 +31,8 @@ tags:
     description: 文件直传签名、完成校验、访问地址与删除（客户端直传对象存储）
   - name: Friend
     description: 好友列表、好友申请、删除好友、用户搜索与黑名单（事实源在 IM 关系链）
+  - name: Group
+    description: 群 CRUD、成员管理、群主转让与管理员设置（群与成员事实源在 IM，本地只存业务扩展字段）
 
 servers:
   - url: /biz-api/v1
@@ -772,6 +774,287 @@ paths:
         '200':
           $ref: '#/components/responses/EmptyOK'
 
+  /groups:
+    post:
+      tags: [Group]
+      operationId: createGroup
+      summary: 创建群
+      description: |
+        创建群聊：当前用户自动成为群主，memberUserIDs 为初始成员（不含群主），adminUserIDs 为初始管理员。
+        群与成员事实落在 IM；businessCategory / deptId / businessNote / joinApproval 等业务扩展字段
+        写入本地 group_extensions 表，写入失败只记日志、不回滚建群结果。
+        IM 未配置或不可用时返回 9002。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupCreateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupOK'
+    get:
+      tags: [Group]
+      operationId: listGroups
+      summary: 我加入的群列表
+      description: |
+        分页返回当前用户已加入的群；群信息以 IM 为准，并按 groupId 批量补全本地业务扩展字段。
+        扩展表读取失败时业务扩展字段返回零值，不影响列表可用性。
+        IM 未配置或不可用时返回 9002。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupListOK'
+
+  /groups/{id}:
+    get:
+      tags: [Group]
+      operationId: getGroup
+      summary: 群详情
+      description: |
+        查询单个群详情；群信息以 IM 为准，并补全本地业务扩展字段。群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1004 群组不存在、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupOK'
+    patch:
+      tags: [Group]
+      operationId: updateGroup
+      summary: 更新群资料
+      description: |
+        局部更新群资料与业务扩展字段，所有字段可选，只更新传入的字段。
+        群资料字段（groupName/notification/introduction/faceURL/needVerification）写 IM；
+        业务扩展字段（businessCategory/deptId/businessNote/joinApproval）写本地 group_extensions。
+        无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupUpdateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+    delete:
+      tags: [Group]
+      operationId: dismissGroup
+      summary: 解散群
+      description: |
+        解散群并移除全部成员，本地业务扩展行同步软删；只有群主可解散。
+        无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/join:
+    post:
+      tags: [Group]
+      operationId: joinGroup
+      summary: 加入群
+      description: |
+        申请加入群；群开启入群验证时生成待审批申请，否则直接入群。
+        群不存在或已解散返回 1004。请求体可为空。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1004 群组不存在、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupJoinRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/leave:
+    post:
+      tags: [Group]
+      operationId: leaveGroup
+      summary: 退出群
+      description: |
+        当前用户退出群；群主需先转让群主后才能退出。非群成员返回 1003。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 不是群成员、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/members:
+    get:
+      tags: [Group]
+      operationId: listGroupMembers
+      summary: 群成员列表
+      description: |
+        分页返回群成员。成员事实（角色、入群时间、禁言截止时间）以 IM 为准；
+        昵称与头像以业务侧账号资料为准，账号资料缺失时回退 IM 群名片值。
+        keyword 在业务侧按昵称做大小写不敏感包含匹配，纯数字关键词同时匹配 userId；
+        total 为过滤后的成员数量。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - name: keyword
+          in: query
+          required: false
+          description: 成员昵称关键词，大小写不敏感；纯数字时同时匹配 userId；最长 64 个字符。
+          schema:
+            type: string
+            maxLength: 64
+          example: Alice
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupMemberListOK'
+    post:
+      tags: [Group]
+      operationId: inviteGroupMembers
+      summary: 邀请入群
+      description: |
+        批量邀请用户入群，单次最多 50 个用户 ID。无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupInviteRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/members/{userId}:
+    delete:
+      tags: [Group]
+      operationId: kickGroupMember
+      summary: 移除群成员
+      description: |
+        把指定成员移出群；无操作权限返回 1003，群不存在或已解散返回 1004。
+        reason 通过可选请求体传入。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/UserID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupKickRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/transfer:
+    post:
+      tags: [Group]
+      operationId: transferGroup
+      summary: 转让群主
+      description: |
+        把群主转让给指定群成员，仅群主可操作；本地扩展行的 ownerUserId 同步更新。
+        无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupTransferRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/admins:
+    post:
+      tags: [Group]
+      operationId: addGroupAdmins
+      summary: 设置群管理员
+      description: |
+        批量把群成员设为管理员（roleLevel=1），单次最多 50 个用户 ID。
+        无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAdminRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+    delete:
+      tags: [Group]
+      operationId: removeGroupAdmins
+      summary: 解除群管理员
+      description: |
+        批量解除管理员身份（roleLevel=0），单次最多 50 个用户 ID。
+        无操作权限返回 1003，群不存在或已解散返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAdminRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -860,6 +1143,16 @@ components:
         type: string
         pattern: '^[1-9][0-9]*$'
       example: "123456789"
+
+    GroupID:
+      name: id
+      in: path
+      required: true
+      description: 群 ID，由 IM 生成，形如 g_123456789 或 sg_123456789。
+      schema:
+        type: string
+        maxLength: 64
+      example: g_123456789
 
   headers:
     XRequestID:
@@ -1164,6 +1457,48 @@ components:
           schema:
             oneOf:
               - $ref: '#/components/schemas/BlackListResult'
+              - $ref: '#/components/schemas/ErrorResponse'
+
+    GroupOK:
+      description: |
+        成功时 data 为 GroupView（code=0）；
+        业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/GroupResult'
+              - $ref: '#/components/schemas/ErrorResponse'
+
+    GroupListOK:
+      description: |
+        成功时 data 为 GroupListView（code=0）；
+        业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/GroupListResult'
+              - $ref: '#/components/schemas/ErrorResponse'
+
+    GroupMemberListOK:
+      description: |
+        成功时 data 为 GroupMemberListView（code=0）；
+        业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/GroupMemberListResult'
               - $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
@@ -2509,6 +2844,366 @@ components:
           description: 目标用户 ID（十进制数字字符串），不能是自己；最长 32 个字符。
           maxLength: 32
           example: "123456789"
+
+    GroupCreateRequest:
+      type: object
+      description: 创建群的请求；业务扩展字段写入本地 group_extensions 表。
+      required: [groupName]
+      properties:
+        groupName:
+          type: string
+          description: 群名称，1-64 个字符。
+          maxLength: 64
+          example: 产品研发组
+        notification:
+          type: string
+          description: 群公告；最长 256 个字符。
+          maxLength: 256
+          example: 每日 10:00 站会
+        introduction:
+          type: string
+          description: 群简介；最长 1024 个字符。
+          maxLength: 1024
+          example: 负责 goim 业务侧研发
+        faceURL:
+          type: string
+          description: 群头像地址。
+          example: "https://files.example.com/public/group/1.png"
+        memberUserIDs:
+          type: array
+          description: 初始成员用户 ID（不含群主），单次最多 50 个。
+          maxItems: 50
+          items:
+            type: string
+          example: ["123456789"]
+        adminUserIDs:
+          type: array
+          description: 初始管理员用户 ID，单次最多 50 个。
+          maxItems: 50
+          items:
+            type: string
+          example: ["123456789"]
+        groupType:
+          type: integer
+          format: int32
+          description: 群类型，由 IM 定义；0 表示默认。
+          example: 0
+        needVerification:
+          type: integer
+          format: int32
+          description: 入群验证方式，由 IM 定义；0 表示无需验证。
+          example: 0
+        businessCategory:
+          type: integer
+          format: int32
+          description: 业务分类（本地扩展字段）。
+          example: 1
+        deptId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 所属部门 ID（本地扩展字段）。
+          example: 12
+        businessNote:
+          type: string
+          description: 业务备注（本地扩展字段）；最长 256 个字符。
+          maxLength: 256
+          example: 2026 重点项目
+        joinApproval:
+          type: boolean
+          description: 是否走业务侧入群审批（本地扩展字段）。
+          example: false
+
+    GroupUpdateRequest:
+      type: object
+      description: 更新群资料的请求；所有字段可选，只更新传入的字段。
+      properties:
+        groupName:
+          type: string
+          description: 群名称，1-64 个字符。
+          maxLength: 64
+          example: 产品研发组
+        notification:
+          type: string
+          description: 群公告；最长 256 个字符。
+          maxLength: 256
+          example: 每日 10:00 站会
+        introduction:
+          type: string
+          description: 群简介；最长 1024 个字符。
+          maxLength: 1024
+          example: 负责 goim 业务侧研发
+        faceURL:
+          type: string
+          description: 群头像地址。
+          example: "https://files.example.com/public/group/1.png"
+        needVerification:
+          type: integer
+          format: int32
+          description: 入群验证方式，由 IM 定义。
+          example: 0
+        businessCategory:
+          type: integer
+          format: int32
+          description: 业务分类（本地扩展字段）。
+          example: 2
+        deptId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 所属部门 ID（本地扩展字段）。
+          example: 12
+        businessNote:
+          type: string
+          description: 业务备注（本地扩展字段）；最长 256 个字符。
+          maxLength: 256
+          example: 2026 重点项目
+        joinApproval:
+          type: boolean
+          description: 是否走业务侧入群审批（本地扩展字段）。
+          example: true
+
+    GroupJoinRequest:
+      type: object
+      description: 加入群的请求；请求体可为空。
+      properties:
+        reqMessage:
+          type: string
+          description: 入群申请附言；无需验证时忽略。
+          example: 我是新同事
+
+    GroupInviteRequest:
+      type: object
+      description: 邀请入群的请求。
+      required: [invitedUserIDs]
+      properties:
+        invitedUserIDs:
+          type: array
+          description: 被邀请用户 ID，单次最多 50 个。
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+          example: ["123456789"]
+        reason:
+          type: string
+          description: 邀请原因。
+          example: 参与项目联调
+
+    GroupKickRequest:
+      type: object
+      description: 移除群成员的请求；请求体可为空。
+      properties:
+        reason:
+          type: string
+          description: 移出原因。
+          example: 违反群规
+
+    GroupTransferRequest:
+      type: object
+      description: 转让群主的请求。
+      required: [newOwnerUserID]
+      properties:
+        newOwnerUserID:
+          type: string
+          description: 新群主用户 ID（十进制数字字符串），必须是群成员。
+          example: "123456789"
+
+    GroupAdminRequest:
+      type: object
+      description: 设置/解除群管理员的请求。
+      required: [userIDs]
+      properties:
+        userIDs:
+          type: array
+          description: 目标用户 ID，单次最多 50 个。
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+          example: ["123456789"]
+
+    GroupView:
+      type: object
+      description: 群列表/详情条目；群资料来自 IM，业务扩展字段来自本地表。
+      required: [groupId, groupName, notification, introduction, faceURL, ownerUserID, createTime, memberCount, groupType, needVerification, businessCategory, deptId, businessNote, joinApproval]
+      properties:
+        groupId:
+          type: string
+          description: 群 ID，形如 g_123456789。
+          example: g_123456789
+        groupName:
+          type: string
+          description: 群名称。
+          example: 产品研发组
+        notification:
+          type: string
+          description: 群公告。
+          example: 每日 10:00 站会
+        introduction:
+          type: string
+          description: 群简介。
+          example: 负责 goim 业务侧研发
+        faceURL:
+          type: string
+          description: 群头像地址；为空表示未设置。
+          example: ""
+        ownerUserID:
+          type: string
+          description: 群主用户 ID。
+          example: "123456789"
+        createTime:
+          type: string
+          format: date-time
+          description: 建群时间（UTC）。
+          example: "2026-11-17T02:00:00Z"
+        memberCount:
+          type: integer
+          format: int32
+          description: 群成员数量。
+          example: 8
+        groupType:
+          type: integer
+          format: int32
+          description: 群类型，由 IM 定义。
+          example: 0
+        needVerification:
+          type: integer
+          format: int32
+          description: 入群验证方式，由 IM 定义。
+          example: 0
+        businessCategory:
+          type: integer
+          format: int32
+          description: 业务分类（本地扩展字段）；无扩展行时为 0。
+          example: 1
+        deptId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 所属部门 ID（本地扩展字段）；未设置时为 null。
+          example: 12
+        businessNote:
+          type: string
+          description: 业务备注（本地扩展字段）；无扩展行时为空字符串。
+          example: 2026 重点项目
+        joinApproval:
+          type: boolean
+          description: 是否走业务侧入群审批（本地扩展字段）。
+          example: false
+
+    GroupListView:
+      type: object
+      description: 我加入的群列表响应。
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+          format: int32
+          description: 群总数，不受分页影响。
+          example: 3
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupView'
+
+    GroupResult:
+      type: object
+      description: 群详情/创建的成功响应体。
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          format: int32
+          example: 0
+        msg:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/GroupView'
+
+    GroupListResult:
+      type: object
+      description: 群列表查询的成功响应体。
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          format: int32
+          example: 0
+        msg:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/GroupListView'
+
+    GroupMemberView:
+      type: object
+      description: 群成员条目；昵称与头像优先取业务侧账号资料，缺失时回退 IM 群名片。
+      required: [userId, nickname, faceURL, roleLevel, joinTime, joinSource, muteEndTime]
+      properties:
+        userId:
+          type: string
+          description: 成员用户 ID（十进制数字字符串）。
+          example: "123456789"
+        nickname:
+          type: string
+          description: 成员昵称。
+          example: Alice
+        faceURL:
+          type: string
+          description: 成员头像地址；为空表示未设置。
+          example: "https://files.example.com/public/avatar/123/0198c2f0.png"
+        roleLevel:
+          type: integer
+          format: int32
+          description: 群内角色：1 管理员、2 群主，其余为普通成员。
+          example: 0
+        joinTime:
+          type: string
+          format: date-time
+          description: 入群时间（UTC）；IM 未返回时为零值时间。
+          example: "2026-11-17T02:00:00Z"
+        joinSource:
+          type: integer
+          format: int32
+          description: 入群来源，由 IM 定义。
+          example: 2
+        muteEndTime:
+          type: string
+          format: date-time
+          description: 禁言截止时间（UTC）；未禁言时为零值时间。
+          example: "0001-01-01T00:00:00Z"
+
+    GroupMemberListView:
+      type: object
+      description: 群成员列表响应。
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+          format: int32
+          description: 过滤后的成员数量；未传 keyword 时等于群成员总数。
+          example: 8
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupMemberView'
+
+    GroupMemberListResult:
+      type: object
+      description: 群成员列表查询的成功响应体。
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          format: int32
+          example: 0
+        msg:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/GroupMemberListView'
 
     ErrorResponse:
       type: object

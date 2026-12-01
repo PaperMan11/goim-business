@@ -11,7 +11,7 @@ import (
 )
 
 func TestGroupMemberUserIDs(t *testing.T) {
-	var body groupMemberUserIDsRequest
+	var body map[string]string
 	var token string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -31,7 +31,7 @@ func TestGroupMemberUserIDs(t *testing.T) {
 	members, err := c.GroupMemberUserIDs(context.Background(), " 1001 ")
 	require.NoError(t, err)
 	require.Equal(t, []string{"42", "99"}, members)
-	require.Equal(t, "1001", body.GroupID)
+	require.Equal(t, "1001", body["groupID"])
 	require.Equal(t, "admin-token", token)
 }
 

@@ -51,6 +51,7 @@ Get-ChildItem migrations\*_common_*           # 通用表
 | 000006 | `000006_file_conversation` | file | `file_objects.conversation_id` 聊天资源会话绑定与索引 |
 | 000007 | `000007_friend_relations` | friend | `friend_relations` 好友业务扩展表（备注/来源留痕，非关系镜像） |
 | 000008 | `000008_friend_blacks` | friend | `friend_blacks` 黑名单业务扩展表（留痕/风控，非关系镜像） |
+| 000009 | `000009_group_extensions` | group | `group_extensions` 群组业务扩展表（业务分类/组织映射/入群审批，非群组镜像） |
 
 新增迁移后请同步更新本表。未发布阶段允许直接修正已有迁移（如调整列类型）；一旦环境已执行过某版本，只允许新增版本，禁止修改历史脚本。
 

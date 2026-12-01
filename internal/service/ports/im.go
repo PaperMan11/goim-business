@@ -45,8 +45,8 @@ type IMKickClient interface {
 	KickDevice(ctx context.Context, userID string, platform int8, deviceID string) error
 }
 
-// IMClient 是 IM 侧全部能力的聚合端口：账号开通、资料同步、用户 token 兑换、会话撤销与好友关系。
-// 各能力按子接口（IMAccountClient / IMTokenClient / IMKickClient / IMFriendClient）拆分，
+// IMClient 是 IM 侧全部能力的聚合端口：账号开通、资料同步、用户 token 兑换、会话撤销、好友关系与群组管理。
+// 各能力按子接口（IMAccountClient / IMTokenClient / IMKickClient / IMFriendClient / IMGroupClient）拆分，
 // 调用方应只依赖自己需要的窄端口，需要完整 IM 适配器时才使用 IMClient。
 // 实现必须幂等：设备不在线或 IM 未启用时不应报错。
 type IMClient interface {
@@ -54,6 +54,7 @@ type IMClient interface {
 	IMTokenClient
 	IMKickClient
 	IMFriendClient
+	IMGroupClient
 }
 
 // IMProvisioner 是账号域消费的 IM 同步编排能力，实现位于 internal/job/im。

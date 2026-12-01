@@ -309,4 +309,41 @@ const { data } = await res.json(); // data.url 为 15 分钟预签名地址
 - 列表排序与分页由 IM 决定（置顶优先），`total` 也是 IM 的匹配总数。
 - 本地只留痕备注等业务字段，不参与列表组装；因此不存在“本地与 IM 不一致需要等待同步”的情况。
 
+## 11. 群组管理（`/groups`）
+
+群与成员的事实源在 IM，业务侧 `/biz-api/v1/groups` 带鉴权转发；本地 `group_extensions` 只存业务分类、组织映射与入群审批等业务字段，不做群组镜像、不回填、不对账。全部接口需要 `Authorization: Bearer <accessToken>`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/groups` | 建群：`{ "groupName": "...", "memberUserIDs": [...], "adminUserIDs": [...], "businessCategory": 1, "deptId": 12 }` |
+| GET | `/groups?page=1&pageSize=20` | 我加入的群，`data.items[]` 为 `GroupView` |
+| GET | `/groups/{groupId}` | 群详情 |
+| PATCH | `/groups/{groupId}` | 更新群资料与业务扩展字段（全部可选，只更新传入字段） |
+| DELETE | `/groups/{groupId}` | 解散群（仅群主） |
+| POST | `/groups/{groupId}/join` | 加入群：`{ "reqMessage": "..." }`，请求体可为空 |
+| POST | `/groups/{groupId}/leave` | 退出群（群主需先转让） |
+| GET | `/groups/{groupId}/members?keyword=...&page=1&pageSize=20` | 群成员列表 |
+| POST | `/groups/{groupId}/members` | 邀请入群：`{ "invitedUserIDs": [...], "reason": "..." }` |
+| DELETE | `/groups/{groupId}/members/{userId}` | 移除成员（`reason` 走可选请求体） |
+| POST | `/groups/{groupId}/transfer` | 转让群主：`{ "newOwnerUserID": "123456789" }` |
+| POST | `/groups/{groupId}/admins` | 设置管理员：`{ "userIDs": ["123456789"] }` |
+| DELETE | `/groups/{groupId}/admins` | 解除管理员：`{ "userIDs": ["123456789"] }` |
+
+要点：
+
+- `groupId` 由 IM 生成，形如 `g_123456789` / `sg_123456789`，**不要**当作数字解析。
+- `GroupView`：`groupId/groupName/notification/introduction/faceURL/ownerUserID/createTime/memberCount/groupType/needVerification`
+  来自 IM；`businessCategory/deptId/businessNote/joinApproval` 来自本地扩展表，无扩展行时为零值（`deptId` 为 `null`）。
+- `GroupMemberView`：`userId/nickname/faceURL/roleLevel/joinTime/joinSource/muteEndTime`。
+  `nickname/faceURL` **优先取业务侧账号资料**，账号资料缺失时回退 IM 群名片，因此可能与 IM 客户端展示的群昵称不同。
+- 成员搜索在业务侧完成：`keyword` 按昵称大小写不敏感包含匹配，纯数字时同时匹配 `userId`；`total` 是过滤后的数量。
+  因为过滤与分页都在业务侧做，`page/pageSize` 失效或超限的语义与其它列表一致（`pageSize` 上限 100）。
+- `roleLevel` 由 IM 维护：`1` 管理员、`2` 群主，其余为普通成员。设置/解除管理员本质是写 `roleLevel=1/0`。
+- 单次操作的 `userIDs` 上限 50，超出返回 **1001**。
+- 常见错误：**1001** 参数错误（groupName 为空/超长、userId 非法、userIDs 超限）、**1003** 无权限或不是群成员、
+  **1004** 群组不存在或已解散、**9002** IM 未启用或不可用。
+- 业务扩展字段是**尽力而为**：建群/改资料/解散时写本地表失败只记服务端日志，不会回滚 IM 侧结果；
+  读取失败时业务字段降级为零值，不影响列表可用性。前端不要把这些字段当作强一致数据做业务判断。
+
+
 
