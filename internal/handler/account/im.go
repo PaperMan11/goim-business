@@ -11,7 +11,8 @@ import (
 // IMToken POST /biz-api/v1/im/token
 func IMToken(a *app.App) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		result, err := a.AccountService.IMToken(c.Request.Context(), middlewares.UserIDFrom(c), middlewares.PlatformIDFrom(c))
+		result, err := a.AccountService.IMToken(c.Request.Context(), middlewares.UserIDFrom(c),
+			middlewares.PlatformIDFrom(c), middlewares.SessionIDFrom(c))
 		if err != nil {
 			response.Abort(c, err)
 			return

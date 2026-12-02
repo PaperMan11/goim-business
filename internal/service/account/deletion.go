@@ -11,10 +11,6 @@ import (
 	"goim-business/internal/types"
 )
 
-// imTokenPlatforms 是注销时需要清理 IM token 缓存的平台编码；逐个 DEL，不使用 SCAN。
-// 需覆盖 httpx 支持的全部平台，包含 HarmonyOS(11)。
-var imTokenPlatforms = []int8{1, 2, 3, 4, 5, 11}
-
 // DeleteAccount 注销当前账号：立即下线、清理缓存并同步 IM，冷却期结束后由定时任务物理清除。
 func (s *Service) DeleteAccount(ctx context.Context, userID int64) (*types.DeleteAccountResp, error) {
 	user, err := s.users.GetByID(ctx, userID)
@@ -81,12 +77,12 @@ func (s *Service) DeleteAccount(ctx context.Context, userID int64) (*types.Delet
 		}
 	}
 
-	// 清除 IM token 缓存；失败只记日志，缓存有 TTL 且业务 token 已失效无法再换取。
+	// 清除已撤销会话的 IM token 缓存；失败只记日志，缓存有 TTL 且业务 token 已失效无法再换取。
 	if s.imTokens != nil {
 		key := convert.ToString(user.ID)
-		for _, platform := range imTokenPlatforms {
-			if err := s.imTokens.Delete(ctx, key, platform); err != nil {
-				s.log.Warnf("清除 IM token 缓存失败: user_id=%d, platform=%d, err=%v", user.ID, platform, err)
+		for _, sid := range sids {
+			if err := s.imTokens.Delete(ctx, key, sid); err != nil {
+				s.log.Warnf("清除 IM token 缓存失败: user_id=%s, sid=%d, err=%v", key, sid, err)
 			}
 		}
 	}

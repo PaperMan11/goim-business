@@ -177,7 +177,7 @@ type userSearchResponse struct {
 	Users []relationUserInfo `json:"users"`
 }
 
-// FriendList 分页查询指定用户的好友列表，需要 admin token。
+// FriendList 分页查询指定用户的好友列表，以当前会话用户身份调用。
 func (c *Client) FriendList(ctx context.Context, userID string, page, size int32) ([]FriendInfo, int32, error) {
 	if !c.Enabled() {
 		return nil, 0, ErrDisabled
@@ -187,7 +187,7 @@ func (c *Client) FriendList(ctx context.Context, userID string, page, size int32
 		return nil, 0, errors.New("goim 好友列表查询缺少 userID")
 	}
 	var resp friendListResponse
-	if err := c.doWithAdminToken(ctx, methodFriendList, "/relation/get_friend_list", friendListRequest{
+	if err := c.doAsUser(ctx, methodFriendList, "/relation/get_friend_list", friendListRequest{
 		UserID:     userID,
 		Pagination: relationPagination{PageNumber: page, ShowNumber: size},
 	}, &resp); err != nil {
@@ -218,7 +218,7 @@ func (c *Client) ReceivedFriendApplies(ctx context.Context, userID string, page,
 		return nil, 0, errors.New("goim 好友申请查询缺少 userID")
 	}
 	var resp receivedApplyListResponse
-	if err := c.doWithAdminToken(ctx, methodFriendApplyList, "/relation/get_friend_apply_list", applyListRequest{
+	if err := c.doAsUser(ctx, methodFriendApplyList, "/relation/get_friend_apply_list", applyListRequest{
 		UserID:     userID,
 		Pagination: relationPagination{PageNumber: page, ShowNumber: size},
 	}, &resp); err != nil {
@@ -237,7 +237,7 @@ func (c *Client) SentFriendApplies(ctx context.Context, userID string, page, siz
 		return nil, 0, errors.New("goim 好友申请查询缺少 userID")
 	}
 	var resp sentApplyListResponse
-	if err := c.doWithAdminToken(ctx, methodSelfFriendApplyList, "/relation/get_self_friend_apply_list", applyListRequest{
+	if err := c.doAsUser(ctx, methodSelfFriendApplyList, "/relation/get_self_friend_apply_list", applyListRequest{
 		UserID:     userID,
 		Pagination: relationPagination{PageNumber: page, ShowNumber: size},
 	}, &resp); err != nil {
@@ -256,7 +256,7 @@ func (c *Client) AddFriend(ctx context.Context, fromUserID, toUserID, reqMsg str
 	if fromUserID == "" || toUserID == "" {
 		return errors.New("goim 添加好友缺少 userId")
 	}
-	return c.doWithAdminToken(ctx, methodAddFriend, "/relation/add_friend", addFriendRequest{
+	return c.doAsUser(ctx, methodAddFriend, "/relation/add_friend", addFriendRequest{
 		FromUserID: fromUserID,
 		ToUserID:   toUserID,
 		ReqMsg:     reqMsg,
@@ -277,7 +277,7 @@ func (c *Client) RespondFriendApply(ctx context.Context, fromUserID, toUserID st
 	if !agree {
 		result = 2
 	}
-	return c.doWithAdminToken(ctx, methodAddFriendResponse, "/relation/add_friend_response", respondApplyRequest{
+	return c.doAsUser(ctx, methodAddFriendResponse, "/relation/add_friend_response", respondApplyRequest{
 		FromUserID:   fromUserID,
 		ToUserID:     toUserID,
 		HandleMsg:    handleMsg,
@@ -295,7 +295,7 @@ func (c *Client) DeleteFriend(ctx context.Context, ownerUserID, friendUserID str
 	if ownerUserID == "" || friendUserID == "" {
 		return errors.New("goim 删除好友缺少 userId")
 	}
-	return c.doWithAdminToken(ctx, methodDeleteFriend, "/relation/delete_friend", deleteFriendRequest{
+	return c.doAsUser(ctx, methodDeleteFriend, "/relation/delete_friend", deleteFriendRequest{
 		OwnerUserID:  ownerUserID,
 		FriendUserID: friendUserID,
 	}, nil)
@@ -311,7 +311,7 @@ func (c *Client) BlackList(ctx context.Context, userID string, page, size int32)
 		return nil, 0, errors.New("goim 黑名单查询缺少 userID")
 	}
 	var resp blackListResponse
-	if err := c.doWithAdminToken(ctx, methodBlackList, "/relation/get_black_list", blackListRequest{
+	if err := c.doAsUser(ctx, methodBlackList, "/relation/get_black_list", blackListRequest{
 		UserID:     userID,
 		Pagination: relationPagination{PageNumber: page, ShowNumber: size},
 	}, &resp); err != nil {
@@ -340,7 +340,7 @@ func (c *Client) AddBlack(ctx context.Context, ownerUserID, blackUserID string) 
 	if ownerUserID == "" || blackUserID == "" {
 		return errors.New("goim 拉黑缺少 userId")
 	}
-	return c.doWithAdminToken(ctx, methodAddBlack, "/relation/add_black", blackRequest{
+	return c.doAsUser(ctx, methodAddBlack, "/relation/add_black", blackRequest{
 		OwnerUserID: ownerUserID,
 		BlackUserID: blackUserID,
 	}, nil)
@@ -356,7 +356,7 @@ func (c *Client) RemoveBlack(ctx context.Context, ownerUserID, blackUserID strin
 	if ownerUserID == "" || blackUserID == "" {
 		return errors.New("goim 解除拉黑缺少 userId")
 	}
-	return c.doWithAdminToken(ctx, methodRemoveBlack, "/relation/remove_black", blackRequest{
+	return c.doAsUser(ctx, methodRemoveBlack, "/relation/remove_black", blackRequest{
 		OwnerUserID: ownerUserID,
 		BlackUserID: blackUserID,
 	}, nil)
@@ -374,7 +374,7 @@ func (c *Client) SearchUsers(ctx context.Context, userID, nickname string, page,
 		return nil, 0, errors.New("goim 用户搜索缺少关键词")
 	}
 	var resp userSearchResponse
-	if err := c.doWithAdminToken(ctx, methodUserSearch, "/user/get_users", userSearchRequest{
+	if err := c.doAsUser(ctx, methodUserSearch, "/user/get_users", userSearchRequest{
 		Pagination: relationPagination{PageNumber: page, ShowNumber: size},
 		UserID:     userID,
 		NickName:   nickname,

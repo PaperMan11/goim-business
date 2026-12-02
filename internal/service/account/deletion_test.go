@@ -28,8 +28,8 @@ func TestDeleteAccountMarksDeletingAndPurgesIM(t *testing.T) {
 	userID := idOf(t, resp.User.UserID)
 	require.Equal(t, domain.IMStatusReady, mustUser(t, env, userID).IMStatus)
 
-	// 预置 IM token 缓存，验证注销时按平台清除。
-	env.imTokens.seed(resp.User.UserID, 5, "im-token", env.svc.now().Add(time.Hour))
+	// 预置会话级 IM token 缓存，验证注销时按会话清除。
+	env.imTokens.seed(resp.User.UserID, idOf(t, resp.SessionID), "im-token", env.svc.now().Add(time.Hour))
 
 	before := env.svc.now()
 	result, err := env.svc.DeleteAccount(ctx, userID)
@@ -47,8 +47,8 @@ func TestDeleteAccountMarksDeletingAndPurgesIM(t *testing.T) {
 	require.Equal(t, 0, env.sessions.activeCount())
 	require.False(t, env.cache.isActive(resp.SessionID))
 
-	// IM token 缓存已清除。
-	_, ok := env.imTokens.entry(resp.User.UserID, 5)
+	// IM token 缓存已按会话清除。
+	_, ok := env.imTokens.entry(resp.User.UserID, idOf(t, resp.SessionID))
 	require.False(t, ok)
 
 	// 注销同步任务已入队并完成。

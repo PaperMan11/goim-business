@@ -24,6 +24,10 @@ const (
 
 // ListFriends 分页查询好友列表。
 func (c *Client) ListFriends(ctx context.Context, userID string, page, size int32) (*ports.Page[ports.FriendProfile], error) {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	items, total, err := c.client.FriendList(ctx, userID, page, size)
 	if err != nil {
 		return nil, mapRelationErr(err)
@@ -45,6 +49,10 @@ func (c *Client) ListFriends(ctx context.Context, userID string, page, size int3
 
 // ReceivedApplies 分页查询收到的好友申请。
 func (c *Client) ReceivedApplies(ctx context.Context, userID string, page, size int32) (*ports.Page[ports.FriendApply], error) {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	items, total, err := c.client.ReceivedFriendApplies(ctx, userID, page, size)
 	if err != nil {
 		return nil, mapRelationErr(err)
@@ -54,6 +62,10 @@ func (c *Client) ReceivedApplies(ctx context.Context, userID string, page, size 
 
 // SentApplies 分页查询发出的好友申请。
 func (c *Client) SentApplies(ctx context.Context, userID string, page, size int32) (*ports.Page[ports.FriendApply], error) {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	items, total, err := c.client.SentFriendApplies(ctx, userID, page, size)
 	if err != nil {
 		return nil, mapRelationErr(err)
@@ -63,21 +75,37 @@ func (c *Client) SentApplies(ctx context.Context, userID string, page, size int3
 
 // AddFriend 发起好友申请。
 func (c *Client) AddFriend(ctx context.Context, fromUserID, toUserID, reqMsg string) error {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapRelationErr(c.client.AddFriend(ctx, fromUserID, toUserID, reqMsg))
 }
 
 // RespondApply 同意或拒绝好友申请。
 func (c *Client) RespondApply(ctx context.Context, fromUserID, toUserID string, agree bool, handleMsg string) error {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapRelationErr(c.client.RespondFriendApply(ctx, fromUserID, toUserID, agree, handleMsg))
 }
 
 // DeleteFriend 删除好友关系。
 func (c *Client) DeleteFriend(ctx context.Context, ownerUserID, friendUserID string) error {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapRelationErr(c.client.DeleteFriend(ctx, ownerUserID, friendUserID))
 }
 
 // ListBlacks 分页查询黑名单。
 func (c *Client) ListBlacks(ctx context.Context, userID string, page, size int32) (*ports.Page[ports.FriendBlack], error) {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	items, total, err := c.client.BlackList(ctx, userID, page, size)
 	if err != nil {
 		return nil, mapRelationErr(err)
@@ -97,16 +125,28 @@ func (c *Client) ListBlacks(ctx context.Context, userID string, page, size int32
 
 // AddBlack 把目标用户加入黑名单。
 func (c *Client) AddBlack(ctx context.Context, ownerUserID, blackUserID string) error {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapRelationErr(c.client.AddBlack(ctx, ownerUserID, blackUserID))
 }
 
 // RemoveBlack 把目标用户移出黑名单。
 func (c *Client) RemoveBlack(ctx context.Context, ownerUserID, blackUserID string) error {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapRelationErr(c.client.RemoveBlack(ctx, ownerUserID, blackUserID))
 }
 
 // SearchUsers 按 userID 精确或昵称模糊搜索用户。
 func (c *Client) SearchUsers(ctx context.Context, userID, nickname string, page, size int32) (*ports.Page[ports.FriendUser], error) {
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	items, total, err := c.client.SearchUsers(ctx, userID, nickname, page, size)
 	if err != nil {
 		return nil, mapRelationErr(err)

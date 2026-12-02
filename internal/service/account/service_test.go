@@ -679,44 +679,45 @@ func newFakeIMTokenCache() *fakeIMTokenCache {
 	return &fakeIMTokenCache{entries: make(map[string]fakeIMTokenEntry)}
 }
 
-func imTokenKey(userID string, platform int8) string {
-	return fmt.Sprintf("%s:%d", userID, platform)
+// imTokenKey 与 cache.IMTokenCache 保持一致：userID 便于排查，隔离维度是 sid。
+func imTokenKey(userID string, sessionID int64) string {
+	return userID + ":sid:" + strconv.FormatInt(sessionID, 10)
 }
 
-func (f *fakeIMTokenCache) Get(_ context.Context, userID string, platform int8) (string, time.Time, bool, error) {
+func (f *fakeIMTokenCache) Get(_ context.Context, userID string, sessionID int64) (string, time.Time, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	entry, ok := f.entries[imTokenKey(userID, platform)]
+	entry, ok := f.entries[imTokenKey(userID, sessionID)]
 	if !ok {
 		return "", time.Time{}, false, nil
 	}
 	return entry.token, entry.expireAt, true, nil
 }
 
-func (f *fakeIMTokenCache) Set(_ context.Context, userID string, platform int8, token string, expireAt time.Time, ttl time.Duration) error {
+func (f *fakeIMTokenCache) Set(_ context.Context, userID string, sessionID int64, token string, expireAt time.Time, ttl time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.entries[imTokenKey(userID, platform)] = fakeIMTokenEntry{token: token, expireAt: expireAt, ttl: ttl}
+	f.entries[imTokenKey(userID, sessionID)] = fakeIMTokenEntry{token: token, expireAt: expireAt, ttl: ttl}
 	return nil
 }
 
-func (f *fakeIMTokenCache) Delete(_ context.Context, userID string, platform int8) error {
+func (f *fakeIMTokenCache) Delete(_ context.Context, userID string, sessionID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.entries, imTokenKey(userID, platform))
+	delete(f.entries, imTokenKey(userID, sessionID))
 	return nil
 }
 
-func (f *fakeIMTokenCache) seed(userID string, platform int8, token string, expireAt time.Time) {
+func (f *fakeIMTokenCache) seed(userID string, sessionID int64, token string, expireAt time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.entries[imTokenKey(userID, platform)] = fakeIMTokenEntry{token: token, expireAt: expireAt}
+	f.entries[imTokenKey(userID, sessionID)] = fakeIMTokenEntry{token: token, expireAt: expireAt}
 }
 
-func (f *fakeIMTokenCache) entry(userID string, platform int8) (fakeIMTokenEntry, bool) {
+func (f *fakeIMTokenCache) entry(userID string, sessionID int64) (fakeIMTokenEntry, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	entry, ok := f.entries[imTokenKey(userID, platform)]
+	entry, ok := f.entries[imTokenKey(userID, sessionID)]
 	return entry, ok
 }
 

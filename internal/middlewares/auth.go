@@ -11,6 +11,7 @@ import (
 
 	"goim-business/internal/pkg/convert"
 	"goim-business/internal/pkg/errcode"
+	"goim-business/internal/pkg/reqctx"
 	"goim-business/internal/pkg/response"
 	"goim-business/internal/pkg/token"
 )
@@ -74,10 +75,18 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 			return
 		}
 
+		platform := int8(claims.PlatformID)
 		c.Set(CtxUserID, userID)
 		c.Set(CtxSessionID, sessionID)
-		c.Set(CtxPlatform, int8(claims.PlatformID))
+		c.Set(CtxPlatform, platform)
 		c.Set(CtxDeviceID, claims.DeviceID)
+		// 同步注入 Request.Context：service/adapter 不依赖 gin，只能通过 ctx 拿到会话身份。
+		c.Request = c.Request.WithContext(reqctx.WithSession(c.Request.Context(), reqctx.Session{
+			UserID:    userID,
+			SessionID: sessionID,
+			Platform:  platform,
+			DeviceID:  claims.DeviceID,
+		}))
 		c.Next()
 	}
 }

@@ -23,7 +23,7 @@ func (c *Client) ForceLogout(ctx context.Context, userID string, platformID int3
 	if userID == "" {
 		return errors.New("goim 强制下线缺少 userID")
 	}
-	return c.doWithAdminToken(ctx, methodForceLogout, "/auth/force_logout", forceLogoutRequest{
+	return c.doAsAdmin(ctx, methodForceLogout, "/auth/force_logout", forceLogoutRequest{
 		UserID:     userID,
 		PlatformID: platformID,
 		DeviceIDs:  deviceIDs,

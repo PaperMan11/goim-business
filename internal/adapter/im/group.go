@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"goim-business/internal/client/goim"
+	"goim-business/internal/pkg/convert"
+	"goim-business/internal/pkg/reqctx"
 	"goim-business/internal/service/ports"
 )
 
@@ -26,10 +28,14 @@ const (
 	codeGroupUserNotFound     = 1101
 )
 
-// CreateGroup 封装 /group/create_group。
+// CreateGroup 封装 /group/create_group；以群主（当前会话用户）身份调用。
 func (c *Client) CreateGroup(ctx context.Context, name, notification, introduction, faceURL string, memberIDs, adminIDs []string, ownerUserID string, groupType, needVerification int32) (*ports.GroupInfo, error) {
 	if !c.Enabled() {
 		return nil, ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
 	}
 	info, err := c.client.CreateGroup(ctx, goim.CreateGroupRequest{
 		GroupInfo: goim.CreateGroupInfo{
@@ -55,6 +61,10 @@ func (c *Client) GetJoinedGroupList(ctx context.Context, userID string, page, si
 	if !c.Enabled() {
 		return nil, ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	groups, total, err := c.client.GetJoinedGroupList(ctx, userID, page, size)
 	if err != nil {
 		return nil, mapGroupErr(err)
@@ -71,6 +81,10 @@ func (c *Client) GetGroupsInfo(ctx context.Context, groupIDs []string) ([]ports.
 	if !c.Enabled() {
 		return nil, ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
 	groups, err := c.client.GetGroupsInfo(ctx, groupIDs)
 	if err != nil {
 		return nil, mapGroupErr(err)
@@ -82,30 +96,45 @@ func (c *Client) GetGroupsInfo(ctx context.Context, groupIDs []string) ([]ports.
 	return infos, nil
 }
 
-// SetGroupInfo 封装 /group/set_group_info。
-func (c *Client) SetGroupInfo(ctx context.Context, groupID, name, notification, introduction, faceURL string, needVerification *int32) error {
+// SetGroupInfo 封装 /group/set_group_info_ex（局部更新，未传字段保持不变）。
+func (c *Client) SetGroupInfo(ctx context.Context, groupID string, in ports.GroupInfoUpdate) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.SetGroupInfo(ctx, goim.SetGroupInfoRequest{
 		GroupID:          groupID,
-		GroupName:        name,
-		Notification:     notification,
-		Introduction:     introduction,
-		FaceURL:          faceURL,
-		NeedVerification: needVerification,
+		GroupName:        in.GroupName,
+		Notification:     in.Notification,
+		Introduction:     in.Introduction,
+		FaceURL:          in.FaceURL,
+		NeedVerification: in.NeedVerification,
 	}))
 }
 
 // JoinGroup 封装 /group/join_group。
+// 注意：goim 把 inviterUserID 当作「入群用户」使用，而不是邀请人，因此必须传当前会话用户本身。
 func (c *Client) JoinGroup(ctx context.Context, groupID, reqMessage string, joinSource int32) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
+	session, ok := reqctx.From(ctx)
+	if !ok || session.UserID <= 0 {
+		// asCaller 已保证会话存在，这里仅作防御，避免把空 userID 发给 goim。
+		return ports.ErrNoSession
+	}
 	return mapGroupErr(c.client.JoinGroup(ctx, goim.JoinGroupRequest{
-		GroupID:    groupID,
-		ReqMessage: reqMessage,
-		JoinSource: joinSource,
+		GroupID:       groupID,
+		ReqMessage:    reqMessage,
+		JoinSource:    joinSource,
+		InviterUserID: convert.ToString(session.UserID),
 	}))
 }
 
@@ -114,6 +143,10 @@ func (c *Client) QuitGroup(ctx context.Context, groupID, userID string) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.QuitGroup(ctx, groupID, userID))
 }
 
@@ -121,6 +154,10 @@ func (c *Client) QuitGroup(ctx context.Context, groupID, userID string) error {
 func (c *Client) GetGroupMemberList(ctx context.Context, groupID string, page, size int32, keyword string) (*ports.Page[ports.GroupMember], error) {
 	if !c.Enabled() {
 		return nil, ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
 	}
 	members, total, err := c.client.GetGroupMemberList(ctx, groupID, page, size, keyword)
 	if err != nil {
@@ -151,6 +188,10 @@ func (c *Client) InviteUserToGroup(ctx context.Context, groupID string, userIDs 
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.InviteUserToGroup(ctx, goim.InviteUserToGroupRequest{
 		GroupID:        groupID,
 		InvitedUserIDs: userIDs,
@@ -163,6 +204,10 @@ func (c *Client) KickGroupMember(ctx context.Context, groupID string, userIDs []
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.KickGroupMember(ctx, goim.KickGroupMemberRequest{
 		GroupID:       groupID,
 		KickedUserIDs: userIDs,
@@ -170,10 +215,14 @@ func (c *Client) KickGroupMember(ctx context.Context, groupID string, userIDs []
 	}))
 }
 
-// TransferGroup 封装 /group/transfer_group。
+// TransferGroup 封装 /group/transfer_group；以原群主身份调用。
 func (c *Client) TransferGroup(ctx context.Context, groupID, oldOwnerUserID, newOwnerUserID string) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
 	}
 	return mapGroupErr(c.client.TransferGroup(ctx, goim.TransferGroupRequest{
 		GroupID:        groupID,
@@ -182,10 +231,14 @@ func (c *Client) TransferGroup(ctx context.Context, groupID, oldOwnerUserID, new
 	}))
 }
 
-// DismissGroup 封装 /group/dismiss_group。
+// DismissGroup 封装 /group/dismiss_group；以操作者身份调用。
 func (c *Client) DismissGroup(ctx context.Context, groupID string) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
 	}
 	return mapGroupErr(c.client.DismissGroup(ctx, groupID, true))
 }
@@ -194,6 +247,10 @@ func (c *Client) DismissGroup(ctx context.Context, groupID string) error {
 func (c *Client) SetGroupMemberRole(ctx context.Context, groupID, userID string, roleLevel int32) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
 	}
 	r := roleLevel
 	return mapGroupErr(c.client.SetGroupMemberInfo(ctx, goim.SetGroupMemberInfoRequest{
@@ -208,6 +265,10 @@ func (c *Client) MuteGroupMember(ctx context.Context, groupID, userID string, mu
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.MuteGroupMember(ctx, groupID, userID, mutedSeconds))
 }
 
@@ -216,12 +277,20 @@ func (c *Client) MuteGroup(ctx context.Context, groupID string) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
 	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
 	return mapGroupErr(c.client.MuteGroup(ctx, groupID))
 }
 
 func (c *Client) CancelMuteGroup(ctx context.Context, groupID string) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
 	}
 	return mapGroupErr(c.client.CancelMuteGroup(ctx, groupID))
 }
@@ -267,6 +336,9 @@ func mapGroupErr(err error) error {
 }
 
 func toPortGroupInfo(info *goim.GroupInfo) *ports.GroupInfo {
+	if info == nil {
+		return &ports.GroupInfo{}
+	}
 	return &ports.GroupInfo{
 		GroupID:          info.GroupID,
 		GroupName:        info.GroupName,
@@ -281,7 +353,7 @@ func toPortGroupInfo(info *goim.GroupInfo) *ports.GroupInfo {
 	}
 }
 
-// parseGoimMs 把 goim 毫秒时间戳转 time.Time UTC，0 值返回零时间。
+// parseGoimMs 把 goim 的毫秒时间戳转为 UTC 时间；非正数返回零值。
 func parseGoimMs(ms int64) time.Time {
 	if ms <= 0 {
 		return time.Time{}

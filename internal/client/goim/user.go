@@ -52,7 +52,7 @@ func (c *Client) RegisterUser(ctx context.Context, u UserInfo) error {
 	if !c.Enabled() {
 		return ErrDisabled
 	}
-	err := c.doWithAdminToken(ctx, methodRegisterUser, "/user/user_register", registerRequest{
+	err := c.doAsAdmin(ctx, methodRegisterUser, "/user/user_register", registerRequest{
 		Users: []registerUser{{
 			UserID:   u.UserID,
 			Nickname: u.Nickname,
@@ -72,7 +72,7 @@ func (c *Client) UpdateUserInfo(ctx context.Context, u UserInfo) error {
 	if !c.Enabled() {
 		return ErrDisabled
 	}
-	err := c.doWithAdminToken(ctx, methodUpdateUserInfo, "/user/update_user_info", updateUserInfoRequest{
+	err := c.doAsAdmin(ctx, methodUpdateUserInfo, "/user/update_user_info", updateUserInfoRequest{
 		UserInfo: registerUser{
 			UserID:   u.UserID,
 			Nickname: u.Nickname,

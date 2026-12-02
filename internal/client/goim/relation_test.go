@@ -10,19 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newRelationServer 构造带 admin token 的 im-api 桩服务。
+// newRelationServer 构造带 admin token 与用户 token 的 im-api 桩服务。
+// 关系域接口以用户身份调用，桩服务会校验请求携带的是用户 token。
 func newRelationServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, path string)) *Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == apiPrefix+"/auth/get_admin_token" {
+		switch r.URL.Path {
+		case apiPrefix + "/auth/get_admin_token":
 			writeResponse(w, 0, "ok", map[string]any{"token": "admin-token", "expireTimeSeconds": 300})
 			return
+		case apiPrefix + "/auth/get_user_token":
+			writeResponse(w, 0, "ok", map[string]any{"token": "user-token", "expireTimeSeconds": 3600})
+			return
 		}
-		require.Equal(t, "admin-token", r.Header.Get(headerToken))
+		require.Equal(t, "user-token", r.Header.Get(headerToken))
 		handler(w, r, r.URL.Path)
 	}))
 	t.Cleanup(srv.Close)
 	return New(Config{BaseURL: srv.URL, AdminUserID: "admin", AdminSecret: "secret"})
+}
+
+// relationCtx 返回携带用户 token 的 ctx：关系域接口必须以用户身份调用。
+func relationCtx() context.Context {
+	return WithUserToken(context.Background(), "user-token")
 }
 
 func TestFriendListParsesFriends(t *testing.T) {
@@ -42,7 +52,7 @@ func TestFriendListParsesFriends(t *testing.T) {
 		})
 	})
 
-	items, total, err := c.FriendList(context.Background(), " 7 ", 2, 30)
+	items, total, err := c.FriendList(relationCtx(), " 7 ", 2, 30)
 	require.NoError(t, err)
 	require.Equal(t, int32(1), total)
 	require.Len(t, items, 1)
@@ -76,7 +86,7 @@ func TestReceivedFriendAppliesParsesCapitalizedField(t *testing.T) {
 		})
 	})
 
-	items, total, err := c.ReceivedFriendApplies(context.Background(), "7", 1, 20)
+	items, total, err := c.ReceivedFriendApplies(relationCtx(), "7", 1, 20)
 	require.NoError(t, err)
 	require.Equal(t, int32(1), total)
 	require.Len(t, items, 1)
@@ -100,7 +110,7 @@ func TestRespondFriendApplyMapsAgreeFlag(t *testing.T) {
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			writeResponse(w, 0, "ok", nil)
 		})
-		require.NoError(t, c.RespondFriendApply(context.Background(), "42", "7", tc.agree, "好的"))
+		require.NoError(t, c.RespondFriendApply(relationCtx(), "42", "7", tc.agree, "好的"))
 		require.Equal(t, tc.result, body["handleResult"])
 		require.Equal(t, "42", body["fromUserID"])
 		require.Equal(t, "7", body["toUserID"])
@@ -118,7 +128,7 @@ func TestSearchUsersSendsUserIDOrNickname(t *testing.T) {
 		})
 	})
 
-	items, total, err := c.SearchUsers(context.Background(), "42", "", 1, 10)
+	items, total, err := c.SearchUsers(relationCtx(), "42", "", 1, 10)
 	require.NoError(t, err)
 	require.Equal(t, int32(1), total)
 	require.Equal(t, "Bob", items[0].Nickname)
@@ -141,9 +151,9 @@ func TestDeleteFriendAndBlacksPayload(t *testing.T) {
 		writeResponse(w, 0, "ok", nil)
 	})
 
-	require.NoError(t, c.DeleteFriend(context.Background(), "7", "42"))
-	require.NoError(t, c.AddBlack(context.Background(), "7", "42"))
-	require.NoError(t, c.RemoveBlack(context.Background(), "7", "42"))
+	require.NoError(t, c.DeleteFriend(relationCtx(), "7", "42"))
+	require.NoError(t, c.AddBlack(relationCtx(), "7", "42"))
+	require.NoError(t, c.RemoveBlack(relationCtx(), "7", "42"))
 	require.Equal(t, []string{
 		apiPrefix + "/relation/delete_friend",
 		apiPrefix + "/relation/add_black",
@@ -164,7 +174,7 @@ func TestBlackListParsesBlacks(t *testing.T) {
 		})
 	})
 
-	items, total, err := c.BlackList(context.Background(), "7", 1, 20)
+	items, total, err := c.BlackList(relationCtx(), "7", 1, 20)
 	require.NoError(t, err)
 	require.Equal(t, int32(1), total)
 	require.Equal(t, "42", items[0].UserID)
@@ -173,15 +183,15 @@ func TestBlackListParsesBlacks(t *testing.T) {
 
 func TestRelationCallsRejectEmptyUserID(t *testing.T) {
 	c := New(Config{BaseURL: "http://example.invalid", AdminUserID: "admin", AdminSecret: "secret"})
-	_, _, err := c.FriendList(context.Background(), "  ", 1, 20)
+	_, _, err := c.FriendList(relationCtx(), "  ", 1, 20)
 	require.Error(t, err)
-	require.Error(t, c.AddFriend(context.Background(), "7", " ", ""))
-	require.Error(t, c.AddBlack(context.Background(), " ", "42"))
+	require.Error(t, c.AddFriend(relationCtx(), "7", " ", ""))
+	require.Error(t, c.AddBlack(relationCtx(), " ", "42"))
 }
 
 func TestRelationCallsDisabled(t *testing.T) {
 	c := New(Config{})
-	_, _, err := c.FriendList(context.Background(), "7", 1, 20)
+	_, _, err := c.FriendList(relationCtx(), "7", 1, 20)
 	require.ErrorIs(t, err, ErrDisabled)
-	require.ErrorIs(t, c.DeleteFriend(context.Background(), "7", "42"), ErrDisabled)
+	require.ErrorIs(t, c.DeleteFriend(relationCtx(), "7", "42"), ErrDisabled)
 }

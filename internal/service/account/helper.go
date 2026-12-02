@@ -46,7 +46,7 @@ func (s *Service) deactivateSession(ctx context.Context, sid int64) error {
 	return nil
 }
 
-// kickSessionDevice 按会话所属平台与设备断开 IM 连接，并清除该平台的 token 缓存，
+// kickSessionDevice 按会话所属平台与设备断开 IM 连接，并清除该会话的 token 缓存，
 // 使设备即使重连也必须重新走业务 /im/token（此时该会话已撤销，鉴权中间件会拒绝）。
 // goim 的取消失效粒度是设备：同一设备的多条会话（多标签页/同设备重登）共享 deviceID，
 // 无法只踢其中一条，所以撤销任一会话都必须踢该设备；同设备仍有效的会话会重新握手，
@@ -65,8 +65,8 @@ func (s *Service) kickSessionDevice(ctx context.Context, sid int64) {
 		s.log.Warnf("踢出 IM 设备失败: user_id=%s, platform=%d, device_id=%s, err=%v",
 			userID, sess.Platform, sess.DeviceID, err)
 	}
-	if err := s.imTokens.Delete(ctx, userID, sess.Platform); err != nil {
-		s.log.Warnf("清除 IM token 缓存失败: user_id=%s, platform=%d, err=%v", userID, sess.Platform, err)
+	if err := s.imTokens.Delete(ctx, userID, sid); err != nil {
+		s.log.Warnf("清除 IM token 缓存失败: user_id=%s, sid=%d, err=%v", userID, sid, err)
 	}
 }
 

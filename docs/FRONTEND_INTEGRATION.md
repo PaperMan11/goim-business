@@ -94,7 +94,16 @@ await fetch(`${API_BASE}/devices/${encodeURIComponent(deviceId)}`, {
 
 移除当前设备后，本设备的 access token 立即失效（后续请求返回 `1002`），refresh token 也无法再次续期（返回 `1002`，即会话已失效）；IM 侧会收到 `2002` 踢下线通知，旧的 IM token 同时失效。前端应清除本地令牌、断开 SDK 并引导重新登录，不能继续复用内存中的 IM token 发消息。
 
-## 5.1 注销账号
+## 5.1 IM token 与会话隔离
+
+- `POST /im/token` 以当前 access token 所属的登录会话为单位签发并缓存：同一账号在同一平台的多个会话
+  （多标签页、多设备、多处登录）各自持有独立的 IM token，互不覆盖。
+- 每个会话只能用自己 `POST /im/token` 拿到的 token 调用 `LoginWithToken`，不要把 IM token 写入跨会话共享的
+  位置（例如服务端共享缓存、按账号维度的全局变量），否则会把一个会话的凭据带给另一个会话。
+- 登出、移除设备、改密、注销会撤销对应会话并删除其 IM token 缓存，同时踢出该设备；被撤销会话的旧 IM token
+  不能继续使用，前端应清除本地令牌、断开 SDK 并重新登录。
+
+## 5.2 注销账号
 
 - `DELETE /account`（Bearer 鉴权）：立即下线并进入注销中，冷却期（默认 15 天）结束后服务端物理清除资料、凭证、会话与设备，并回收文件对象。
 - 响应 `data.purgeAt` 是物理清除时间；重复调用幂等，返回同一时间。

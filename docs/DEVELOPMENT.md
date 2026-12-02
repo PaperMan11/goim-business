@@ -122,7 +122,7 @@ goim-business  ── admin token ──▶ im-api /auth/get_user_token
 ### 2.3 业务后端必须补充的“现状未覆盖职责”
 
 1. **IM 账号开通器（User Provisioning）**（✅）：注册后同步 goim user，失败可重试，状态可查询。**业务 userID 即 IM userID**，开通时原样写入，不生成第二套 ID。当前已写入 `account_users.im_status/im_synced_at`；注册事务内同时写通用 `outbox_events`，独立 `cmd/cron` 进程按退避策略补偿（✅）；注销同步（`purge_im_user`，placeholder 模式）✅。
-2. **IM Token Broker**（✅）：admin token 缓存、按 `(userID, platformID)` 复用 user token、IP 限频。
+2. **IM Token Broker**（✅）：admin token 缓存、按会话（sid）兑换并复用 user token、IP 限频。
 3. **设备注册表**（✅）：`account_devices` 记录 deviceID、平台、版本、推送 token（预留）、最后活跃时间；注册与登录自动登记，支撑多端踢出与后续推送。
 4. **业务文件资产**（✅）：头像、聊天图片、聊天文件与业务附件已实现；聊天资源统一走 biz 并绑定 `conversationId`，仅会话成员可换 URL，不再回退 goim `/third/*`；后续扩展反馈截图、后台素材、配额与审计。
 5. **配置中心**（✅）：`client_configs` 提供客户端配置、功能开关、IM 地址与平台映射，版本化 ETag 下发；管理端写接口尚未开放，暂由运营 SQL 递增版本。
@@ -201,11 +201,14 @@ gin.New()
        ├─ POST /account/register → RateLimit.Register → Handler
        ├─ POST /account/login    → RateLimit.Login    → Handler
        ├─ POST /account/refresh  → Handler
-       └─ 认证子组 → Authenticator → Handler
+       └─ 认证子组 → Authenticator（校验 JWT + 会话活跃，注入 reqctx.Session）→ Handler
   → Service → Repository(gorm/MySQL) / Redis
 ```
 
 原则：中间件只做横切；业务判断全部在 service/domain；repository 不返回 HTTP 语义；外部系统适配统一放 `client`（goim HTTP 客户端）与 `adapter`（把外部客户端适配为业务端口）。
+
+鉴权通过后 `Authenticator` 会把登录会话（userID/sid/platform/deviceID）写入 `Request.Context()`（`internal/pkg/reqctx`）；
+service/adapter 不依赖 gin，用户发起的 IM 调用据此用「当前会话的 IM token」调用 goim，缺会话时直接失败而不回退 admin token。
 
 ### 3.3 当前运行时拓扑（✅ 已实现）
 
@@ -368,7 +371,7 @@ sqlDB.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 |---|---|---|---|---|---|
 | access | JWT HS256，含 `sid/pid/did/roles` | 15 分钟（`auth.access_ttl`） | 客户端内存；`Authorization: Bearer` | 调业务 API | ✅ 已实现 |
 | refresh | 32 字节安全随机数，Base64 RawURL 编码（不透明） | 30 天（`auth.refresh_ttl=720h`，固定过期，非滑动） | 响应体 `refreshToken`；刷新请求体字段；DB 存 SHA-256 hex | 换新 access/refresh | ✅ 已实现 |
-| IM token | goim JWT，服务端按 `(userID, platformID)` 缓存 | 24h（goim 配置） | SDK TokenStore | WS/IM HTTP | ✅ 已实现 |
+| IM token | goim JWT，服务端按会话（sid）缓存 | 24h（goim 配置） | SDK TokenStore | WS/IM HTTP | ✅ 已实现 |
 
 access claims（实际签发；`RegisteredClaims` 补 `iss/aud/sub/iat/exp/jti`）：
 
@@ -442,11 +445,13 @@ refresh 规则（✅ 已实现）：
 
 - 平台只从 access token claims 读取，不接受客户端改写；非法平台（<1、10、>11）返回 `1001`。
 - 兑换前校验账号可登录（冻结 `2003`、其他 `1002`）、IM 已配置（未配置 `9002`）、`im_status=1`（未就绪 `9002`）。
-- Redis 缓存键 `{prefix}:im:token:{userID}:{platformID}`，value 为 `{"token":"...","expireAt":unix秒}`；TTL = 剩余有效期 - 10 分钟，剩余不足 10 分钟时不写缓存但仍返回。
+- Redis 缓存键 `{prefix}:im:token:{userID}:sid:{sid}`（带 userID 便于按用户排查，隔离维度仍是 sid），value 为 `{"token":"...","expireAt":unix秒}`；TTL = 剩余有效期 - 10 分钟，剩余不足 10 分钟时不写缓存但仍返回。
 - 缓存命中直接返回；Redis 读失败只记日志并继续向 IM 兑换（fail-open），写失败只记日志。
 - 兑换失败返回 `9002`；admin token 由 goim 客户端内部加锁缓存，并提前 `im.token_refresh_ahead` 刷新。
 - `/im/token`、`/im/retry` 受 IP 固定窗口限流（默认 30 次/分钟，`ratelimit.im_token_per_minute`，<=0 关闭），超限 `1029`。
-- **必须按 `(userID, platformID)` 缓存 IM token**。`allow_multi` 下每平台最多 3 个连接，每次登录都换新 token 会挤掉旧端。
+- **必须按会话（sid）缓存 IM token**：同一用户在同一平台可能同时在线多个会话（多标签页/多设备/多端重登），
+  各会话持有互相独立的 IM token；按 `(userID, platformID)` 缓存会让后登录的会话覆盖先登录的会话。
+- 用户发起的 IM 调用（好友、群组、群成员查询）统一用「当前业务会话对应的 IM token」，见 §8.8；无会话时直接失败，不回退 admin token。
 - goim 所有请求必须带 `operationID` 头（否则 1001），必须用 `token` 头而非 `Authorization`；secret 仅存在环境变量。
 - 客户端 SDK 配 `TokenProvider`：IM token 临近过期时回调业务 `/im/token`，拿新 token 后 `UpdateToken`/刷新。
 - 业务不自行签发 goim JWT，避免与 goim 的 `issuer`/多租户改造冲突。
@@ -1185,7 +1190,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 
 | 方法 | 路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|---|
-| POST | `/im/token` | 🔐 + IP 限流 | 获取当前设备平台的 IM token（按 `(userId, platformId)` 缓存） | ✅ |
+| POST | `/im/token` | 🔐 + IP 限流 | 获取当前业务会话的 IM token（按会话 sid 缓存） | ✅ |
 | GET | `/im/status` | 🔐 | IM 账号开通状态（0 待开通 / 1 已开通 / 2 失败） | ✅ |
 | POST | `/im/retry` | 🔐 + IP 限流 | 手动重试 IM 开通，返回与 status 相同的结构 | ✅ |
 
@@ -1267,7 +1272,7 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 - 分片 `upload_id` 随 pending 记录落库，complete/abort 由服务端按 `fileId` 定位，客户端无需回传。
 - 续期接口 `POST /files/{fileId}/multipart/parts` 复用原 uploadId 与 objectKey，不产生新记录；`partNumbers` 为空刷新全部分片，否则必须严格递增且 ≤ partCount；已 ready 返回 1005。
 - `complete`（含分片）通过 `HeadObject` 校验对象存在、实际大小与 Content-Type，通过后置 ready，重复调用幂等。
-- 会话绑定：`chat_image`/`chat_file` 必须传 `conversationId`（单聊 `si_<id1>_<id2>`，群聊 `g_<groupID>`/`sg_<groupID>`）。会话 ID 由 goim 权威生成，biz 只校验格式并原样保存、不重排。单聊校验 owner 是两端之一；群聊上传时通过 goim `get_group_member_user_id` 校验 owner 在群，IM 不可用时返回 9002（fail closed）。非 chat 用途传了 `conversationId` 返回 1001。
+- 会话绑定：`chat_image`/`chat_file` 必须传 `conversationId`（单聊 `si_<id1>_<id2>`，群聊 `g_<groupID>`/`sg_<groupID>`）。会话 ID 由 goim 权威生成，biz 只校验格式并原样保存、不重排。单聊校验 owner 是两端之一；群聊上传时通过 goim `get_group_member_user_id`（以当前会话用户身份调用）校验 owner 在群，IM 不可用或会话缺失时返回 9002（fail closed）。非 chat 用途传了 `conversationId` 返回 1001。
 - 访问 URL：仅 avatar 在 `FileView.url` 返回稳定公开地址；chat 资源与 attachment 的 `url` 为空，需调用 `/files/{fileId}/url` 现签（默认 15 分钟）。owner 与 avatar 直接放行；单聊校验请求者是两端之一；群聊实时校验请求者在群（Redis 缓存 60s，失败不缓存并返回 9002）；无权限统一返回 1004。历史 `conversation_id=''` 的 chat 记录仅 owner 可访问。
 - 删除为软删并尽力删除对象；pending 分片上传执行 Abort；对象删除失败只记日志，由清理任务（⏳，按 `expires_at` / `status=deleted` / 残留 upload_id）回收。
 - 对象存储未配置时接口返回 9002，不影响服务启动。
@@ -1344,7 +1349,18 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 - `groupID` 是 goim 生成的字符串主键（`g_<id>` / `sg_<id>`），业务侧不做数字解析与二次生成。
 - 分页 `page` 缺省 1，`pageSize` 缺省 20、上限 100；超过上限返回 1001。
 - 单次 `userIDs` / `memberUserIDs` / `invitedUserIDs` 上限 50，userId 必须是纯数字。
-- 群不存在或已解散返回 1004，无权限或不是群成员返回 1003，IM 未配置或调用失败返回 9002。
+- 群不存在或已解散返回 1004，无权限或不是群成员返回 1003，IM 未配置或调用失败返回 9002，
+  登录会话缺失/失效返回 9002（提示重新登录）。
+- **全部群组接口都以当前会话用户身份调用**（含列表、详情、成员等读接口）：goim 的群组接口按「token 所属用户
+  在本群的角色」鉴权（`requireGroupAdmin/Owner` 不豁免 IM 超级管理员），用 admin token 会因操作者不在群内而返回 1002。
+  会话 token 由 `adapter/im.SessionTokenSource` 按 sid 兑换并缓存（平台取自会话），
+  `internal/middlewares/auth.go` 把登录会话写入 `Request.Context()`（`pkg/reqctx`），适配器通过 `asCaller` 注入；
+  无会话时返回 `ports.ErrNoSession`，**不得回退 admin token**。好友域与文件域群成员校验同理。
+- 改群资料走 `/group/set_group_info_ex`：`set_group_info` 的请求体包在 `groupInfoForSet` 里且未传字段会被写成空值。
+- `set_group_info_ex` 与 `set_group_member_info` 的可选字段在 goim 侧是 `wrapperspb.StringValue/Int32Value`，
+  JSON 必须发 `{"value": ...}` 而不是裸值，否则返回 90001（`cannot unmarshal ... into Go struct field`）；
+  biz 侧用自定义 `MarshalJSON` 统一封装，调用方仍按 `*string/*int32` 传参。
+- 入群接口的 `inviterUserID` 在 goim 侧表示「入群用户本人」，不是邀请人，必须传操作者自身。
 - 管理员设置复用 `set_group_member_info` 的 `roleLevel` 字段，不单独建表。
 
 扩展表语义（✅）：
@@ -1632,7 +1648,7 @@ B 档域按实际业务需要选择转正，每次只转正一个域；**建议�
 
 1. `DELETE /biz-api/v1/account`（Bearer 鉴权）：
    - 事务内 `MarkDeleting(userID, purgeAt)`：`WHERE status=1` 置 `3` 并写 `purge_at = now + deletion_cooldown`；条件更新失败返回冲突，重复注销幂等。同一事务 `Enqueue(userID, "purge_im_user", "{}")`。
-   - 提交后：`RevokeAll(userID, now, 0)` 逐个 `Deactivate(sid)`，删除 IM token 缓存（覆盖全部平台编码含 HarmonyOS 11，直接 DEL，不使用 SCAN），返回 `{ "purgeAt": "..." }`。
+   - 提交后：`RevokeAll(userID, now, 0)` 逐个 `Deactivate(sid)`，并按已撤销的 `sid` 逐个删除 IM token 缓存（直接 DEL，不使用 SCAN），返回 `{ "purgeAt": "..." }`。
    - 尽力即时同步：`imSync.Purge(ctx, user)`（不按 `im_status` 跳过，IM 用户不存在视为成功），成功/失败按入队返回的任务 ID `Settle`；失败不影响接口成功。
 2. 冷却期内：`CanAuthenticate` 已对 `3/4` 拒绝；公开资料查询按 `status IN (3,4)` 过滤，避免已注销账号继续被他人看到。
    - 并发安全：登录/刷新在事务内用 `SELECT ... FOR UPDATE` 复核用户状态，与注销的 `MarkDeleting` 行锁串行化；会话激活后再次复核是否已被撤销，命中则回滚活跃标记并拒绝本次登录。
@@ -1650,7 +1666,7 @@ B 档域按实际业务需要选择转正，每次只转正一个域；**建议�
   - 当前固定使用 **placeholder 模式**：调用 `UpdateUserInfo` 写入占位资料（昵称「已注销用户」、`faceURL` 空），成功后把 `im_status` 置 `3` 并 `MarkDone`。该方式只依赖现有 `update_user_info` 接口，幂等可重放。
   - 真删（goim 提供删除接口后）再评估新增 `delete` 模式；当前不引入 `im.purge_mode` 配置，避免为未就绪接口预埋开关。
   - 失败走既有指数退避，`last_error` 落 `outbox_events`，可在 `/im/status` 与日志中观测。
-- IM token 缓存在注销请求时即清除，冷却期内无法再换取新 token。
+- IM token 缓存按会话（sid）存放，注销请求即按已撤销会话逐个清除，冷却期内无法再换取新 token。
 
 #### 删除态对象回收
 
@@ -1726,7 +1742,7 @@ account:
 | 1 | 前端 adminSecret 已泄露（立项取证，待核实） | 任意 userID 可被签发 IM token | 立即轮换；上线前删除所有 `VITE_*SECRET`；CI 加 secret 扫描 |
 | 2 | goim 用户投影与业务账号双存储（同一 userID） | 资料不一致 | 业务为唯一写入口；goim 只读投影；同步失败可观测、可重放；不做 ID 映射 |
 | 3 | goim 无 refresh token | 长连接掉线后需重新登录 | 业务侧提前 10 分钟换新；SDK TokenProvider 兜底 |
-| 4 | IM token 频繁换发触发多端踢出 | 用户被意外下线 | 业务按 `(userID, platformID)` 缓存；禁每次请求都换 |
+| 4 | IM token 频繁换发触发多端踢出 | 用户被意外下线 | 业务按会话（sid）缓存，同一会话内复用；禁每次请求都换 |
 | 5 | 平台 ID 传错 | 会话/推送串平台 | 服务端按 `X-Client-Platform` 固化；Web=5（已实现默认值） |
 | 6 | 业务 API 与 SDK 响应语义不同 | 前端拦截器误判 | 业务统一 HTTP 200 + body `code`；SDK 通道同样 200；封装独立 fetch 客户端 |
 | 7 | 多租户 | goim 侧仍是设计稿 | 首版单租户；配置表带 `app_id`，用户表不引入 tenant |

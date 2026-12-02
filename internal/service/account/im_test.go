@@ -199,7 +199,7 @@ func TestRetryIMProvisionErrors(t *testing.T) {
 	requireCode(t, env.svc.RetryIMProvision(ctx, idOf(t, resp.User.UserID)), errcode.CodeDependency)
 }
 
-func registerIMReadyUser(t *testing.T, env *testEnv) int64 {
+func registerIMReadySession(t *testing.T, env *testEnv) (userID, sessionID int64) {
 	t.Helper()
 	resp, err := env.svc.Register(context.Background(), types.RegisterRequest{
 		LoginName: "alice",
@@ -208,7 +208,13 @@ func registerIMReadyUser(t *testing.T, env *testEnv) int64 {
 		Platform:  testPlatform,
 	})
 	require.NoError(t, err)
-	return idOf(t, resp.User.UserID)
+	return idOf(t, resp.User.UserID), idOf(t, resp.SessionID)
+}
+
+func registerIMReadyUser(t *testing.T, env *testEnv) int64 {
+	t.Helper()
+	userID, _ := registerIMReadySession(t, env)
+	return userID
 }
 
 func TestIMTokenCacheHitSkipsClient(t *testing.T) {
@@ -218,12 +224,12 @@ func TestIMTokenCacheHitSkipsClient(t *testing.T) {
 	})
 	env.provisioner.setEnabled(true)
 	ctx := context.Background()
-	userID := registerIMReadyUser(t, env)
+	userID, sessionID := registerIMReadySession(t, env)
 
 	expireAt := env.svc.now().Add(20 * time.Minute)
-	env.imTokens.seed("1", testPlatform, "cached-token", expireAt)
+	env.imTokens.seed("1", sessionID, "cached-token", expireAt)
 
-	resp, err := env.svc.IMToken(ctx, userID, testPlatform)
+	resp, err := env.svc.IMToken(ctx, userID, testPlatform, sessionID)
 	require.NoError(t, err)
 	require.Equal(t, "cached-token", resp.Token)
 	require.Equal(t, "1", resp.UserID)
@@ -238,17 +244,17 @@ func TestIMTokenCacheMissFetchesAndWrites(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.provisioner.setEnabled(true)
 	ctx := context.Background()
-	userID := registerIMReadyUser(t, env)
+	userID, sessionID := registerIMReadySession(t, env)
 
 	expireAt := env.svc.now().Add(40 * time.Minute)
 	env.provisioner.setToken(&ports.IMToken{Value: "fresh-token", ExpireAt: expireAt}, nil)
 
-	resp, err := env.svc.IMToken(ctx, userID, testPlatform)
+	resp, err := env.svc.IMToken(ctx, userID, testPlatform, sessionID)
 	require.NoError(t, err)
 	require.Equal(t, "fresh-token", resp.Token)
 	require.Equal(t, 1, env.provisioner.tokenCallCount())
 
-	entry, ok := env.imTokens.entry("1", testPlatform)
+	entry, ok := env.imTokens.entry("1", sessionID)
 	require.True(t, ok, "未命中时应回写缓存")
 	require.Equal(t, "fresh-token", entry.token)
 	require.Equal(t, expireAt, entry.expireAt)
@@ -256,25 +262,70 @@ func TestIMTokenCacheMissFetchesAndWrites(t *testing.T) {
 	require.InDelta(t, float64(30*time.Minute/time.Second), float64(entry.ttl/time.Second), 2)
 }
 
+// TestIMTokenIsolatesSessions 验证同一用户在同一平台的两个会话各自持有独立的 IM token：
+// 一个会话命中缓存时不会复用另一个会话的 token，也不会额外兑换。
+func TestIMTokenIsolatesSessions(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.provisioner.setEnabled(true)
+	ctx := context.Background()
+	userID, firstSID := registerIMReadySession(t, env)
+
+	second, err := env.svc.Login(ctx, types.LoginRequest{
+		LoginName: "alice",
+		Password:  testPassword,
+		DeviceID:  "device-2",
+		Platform:  testPlatform,
+	})
+	require.NoError(t, err)
+	secondSID := idOf(t, second.SessionID)
+	require.NotEqual(t, firstSID, secondSID)
+
+	expireAt := env.svc.now().Add(20 * time.Minute)
+	env.imTokens.seed("1", firstSID, "token-session-1", expireAt)
+	env.provisioner.setToken(&ports.IMToken{Value: "token-session-2", ExpireAt: expireAt}, nil)
+
+	first, err := env.svc.IMToken(ctx, userID, testPlatform, firstSID)
+	require.NoError(t, err)
+	require.Equal(t, "token-session-1", first.Token)
+	require.Equal(t, 0, env.provisioner.tokenCallCount(), "会话 1 命中缓存时不应兑换")
+
+	other, err := env.svc.IMToken(ctx, userID, testPlatform, secondSID)
+	require.NoError(t, err)
+	require.Equal(t, "token-session-2", other.Token)
+	require.Equal(t, 1, env.provisioner.tokenCallCount(), "会话 2 未命中缓存时应单独兑换")
+
+	// 两个会话的缓存互不覆盖。
+	firstEntry, ok := env.imTokens.entry("1", firstSID)
+	require.True(t, ok)
+	require.Equal(t, "token-session-1", firstEntry.token)
+	secondEntry, ok := env.imTokens.entry("1", secondSID)
+	require.True(t, ok)
+	require.Equal(t, "token-session-2", secondEntry.token)
+}
+
 func TestIMTokenErrors(t *testing.T) {
 	ctx := context.Background()
 
 	env := newTestEnv(t, nil)
-	_, err := env.svc.IMToken(ctx, 1, testPlatform)
+	_, err := env.svc.IMToken(ctx, 1, testPlatform, 1)
 	requireCode(t, err, errcode.CodeDependency)
 
 	env.provisioner.setEnabled(true)
-	_, err = env.svc.IMToken(ctx, 999, testPlatform)
+	_, err = env.svc.IMToken(ctx, 999, testPlatform, 1)
 	requireCode(t, err, errcode.CodeNotFound)
 
-	_, err = env.svc.IMToken(ctx, 999, 10)
+	_, err = env.svc.IMToken(ctx, 999, 10, 1)
 	requireCode(t, err, errcode.CodeInvalidParam)
+
+	// 缺少会话时不能兑换 IM token。
+	_, err = env.svc.IMToken(ctx, 999, testPlatform, 0)
+	requireCode(t, err, errcode.CodeUnauthenticated)
 
 	// IM 未启用的注册会保持 Pending，开通完成前不允许兑换 token。
 	env.provisioner.setEnabled(false)
-	pendingUserID := registerIMReadyUser(t, env)
+	pendingUserID, pendingSID := registerIMReadySession(t, env)
 	env.provisioner.setEnabled(true)
-	_, err = env.svc.IMToken(ctx, pendingUserID, testPlatform)
+	_, err = env.svc.IMToken(ctx, pendingUserID, testPlatform, pendingSID)
 	requireCode(t, err, errcode.CodeDependency)
 }
 

@@ -83,7 +83,7 @@ func TestRemoveDeviceKicksIMDevice(t *testing.T) {
 	})
 	require.NoError(t, err)
 	userID := idOf(t, first.User.UserID)
-	env.imTokens.seed(strconv.FormatInt(userID, 10), testPlatform, "im-token", time.Now().Add(time.Hour))
+	env.imTokens.seed(first.User.UserID, idOf(t, first.SessionID), "im-token", time.Now().Add(time.Hour))
 
 	require.NoError(t, env.svc.RemoveDevice(ctx, userID, "shared-device"))
 
@@ -94,8 +94,8 @@ func TestRemoveDeviceKicksIMDevice(t *testing.T) {
 		require.Equal(t, testPlatform, call.platform)
 		require.Equal(t, "shared-device", call.deviceID)
 	}
-	_, ok := env.imTokens.entry(strconv.FormatInt(userID, 10), testPlatform)
-	require.False(t, ok, "撤销设备后应清除该平台的 IM token 缓存")
+	_, ok := env.imTokens.entry(first.User.UserID, idOf(t, first.SessionID))
+	require.False(t, ok, "撤销设备后应清除该会话的 IM token 缓存")
 }
 
 func TestRemoveDeviceIgnoresKickFailure(t *testing.T) {

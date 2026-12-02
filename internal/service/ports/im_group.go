@@ -55,20 +55,30 @@ type GroupMember struct {
 	MuteEndTime time.Time
 }
 
+// GroupInfoUpdate 是群资料局部更新参数；指针为 nil 表示不修改该字段。
+type GroupInfoUpdate struct {
+	GroupName        *string
+	Notification     *string
+	Introduction     *string
+	FaceURL          *string
+	NeedVerification *int32
+}
+
 // IMGroupClient 是 IMClient 的子接口，封装 IM 侧的群组能力。
 // 实现必须把 im-api 业务码映射为上述端口错误。
+// 调用者身份由 ctx 中的登录会话决定：实现必须以该会话的 IM token 调用，不得回退 admin token。
 type IMGroupClient interface {
 	IMEnabled
 
-	// CreateGroup 创建群，返回新建群的完整信息。
+	// CreateGroup 创建群，返回新建群的完整信息；ownerUserID 为群主，即当前会话用户。
 	CreateGroup(ctx context.Context, name, notification, introduction, faceURL string, memberIDs, adminIDs []string, ownerUserID string, groupType, needVerification int32) (*GroupInfo, error)
 	// GetJoinedGroupList 分页查询指定用户加入的群。
 	GetJoinedGroupList(ctx context.Context, userID string, page, size int32) (*Page[GroupInfo], error)
 	// GetGroupsInfo 批量查询群详情。
 	GetGroupsInfo(ctx context.Context, groupIDs []string) ([]GroupInfo, error)
-	// SetGroupInfo 更新群资料（可选字段：name/notification/introduction/faceURL/needVerification）。
-	SetGroupInfo(ctx context.Context, groupID string, name, notification, introduction, faceURL string, needVerification *int32) error
-	// JoinGroup 申请/加入群。
+	// SetGroupInfo 局部更新群资料，只更新 in 中非 nil 的字段。
+	SetGroupInfo(ctx context.Context, groupID string, in GroupInfoUpdate) error
+	// JoinGroup 申请/加入群，入群用户为当前会话用户。
 	JoinGroup(ctx context.Context, groupID, reqMessage string, joinSource int32) error
 	// QuitGroup 退出群。
 	QuitGroup(ctx context.Context, groupID, userID string) error
@@ -80,7 +90,7 @@ type IMGroupClient interface {
 	KickGroupMember(ctx context.Context, groupID string, userIDs []string, reason string) error
 	// TransferGroup 转让群主（oldOwner → newOwner）。
 	TransferGroup(ctx context.Context, groupID, oldOwnerUserID, newOwnerUserID string) error
-	// DismissGroup 解散群。
+	// DismissGroup 解散群（须为群主）。
 	DismissGroup(ctx context.Context, groupID string) error
 	// SetGroupMemberRole 调整群成员角色（roleLevel=1 管理员, 0 普通成员）。
 	SetGroupMemberRole(ctx context.Context, groupID, userID string, roleLevel int32) error

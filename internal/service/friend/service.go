@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	domain "goim-business/internal/domain/friend"
+	"goim-business/internal/pkg/convert"
 	"goim-business/internal/pkg/errcode"
 	"goim-business/internal/pkg/logger"
 	"goim-business/internal/pkg/timex"
@@ -372,6 +372,10 @@ func (s *Service) friendErr(op string, err error) error {
 	switch {
 	case errors.Is(err, ports.ErrFriendDisabled):
 		return errcode.ErrDependency.WithMessage("IM 未启用，好友功能不可用")
+	case errors.Is(err, ports.ErrNoSession):
+		return errcode.ErrDependency.WithMessage("登录会话已失效，请重新登录后重试")
+	case errors.Is(err, ports.ErrIMNotReady):
+		return errcode.ErrDependency.WithMessage("IM 未启用，好友功能不可用")
 	case errors.Is(err, ports.ErrFriendSelf):
 		return errcode.ErrInvalidParam.WithMessage("不能对自己执行好友操作")
 	case errors.Is(err, ports.ErrFriendUserNotFound):
@@ -405,12 +409,12 @@ func targetUserID(self int64, raw string) (string, error) {
 	if id == self {
 		return "", errcode.ErrInvalidParam.WithMessage("不能对自己执行好友操作")
 	}
-	return strconv.FormatInt(id, 10), nil
+	return convert.ToString(id), nil
 }
 
 // parseUserID 把 IM 返回或客户端传入的字符串 userID 解析为正整数；非法时返回 false。
 func parseUserID(raw string) (int64, bool) {
-	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	id, err := convert.ToInt64E(strings.TrimSpace(raw))
 	if err != nil || id <= 0 {
 		return 0, false
 	}
@@ -432,7 +436,7 @@ func normalizePage(page, size int32) (int32, int32, error) {
 }
 
 func formatUserID(userID int64) string {
-	return strconv.FormatInt(userID, 10)
+	return convert.ToString(userID)
 }
 
 func isDigits(value string) bool {

@@ -12,11 +12,25 @@ import (
 // Client 把 goim 客户端适配为账号域的 IM 端口。
 type Client struct {
 	client *goim.Client
+	// tokens 提供当前会话的 IM token：用户发起的调用必须以会话身份发起，不得回退 admin token。
+	tokens *SessionTokenSource
+}
+
+// Option 是适配器的可选配置。
+type Option func(*Client)
+
+// WithSessionTokens 注入会话 IM token 来源。
+func WithSessionTokens(tokens *SessionTokenSource) Option {
+	return func(c *Client) { c.tokens = tokens }
 }
 
 // NewClient 构造 IM 端口适配器。
-func NewClient(client *goim.Client) *Client {
-	return &Client{client: client}
+func NewClient(client *goim.Client, opts ...Option) *Client {
+	adapter := &Client{client: client}
+	for _, opt := range opts {
+		opt(adapter)
+	}
+	return adapter
 }
 
 // Enabled 表示 IM 是否已配置。

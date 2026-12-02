@@ -14,6 +14,13 @@ var ErrIMUserAlreadyExists = errors.New("IM 账号已存在")
 // ErrIMUserNotFound 表示 IM 侧没有该用户：注销占位可视为已完成。
 var ErrIMUserNotFound = errors.New("IM 账号不存在")
 
+// ErrNoSession 表示当前调用没有可用的登录会话，无法以用户身份访问 IM。
+// 用户侧调用不得回退 admin token，缺会话时必须失败。
+var ErrNoSession = errors.New("缺少登录会话，无法以用户身份访问 IM")
+
+// ErrIMNotReady 表示 IM 适配器未装配用户 token 来源，用户侧调用不可用。
+var ErrIMNotReady = errors.New("IM 用户身份调用未就绪")
+
 // IMToken 是 IM 侧签发的用户 token 及到期时间。
 type IMToken struct {
 	Value    string
@@ -68,10 +75,12 @@ type IMProvisioner interface {
 	Settle(ctx context.Context, entryID int64, cause error)
 }
 
-// IMTokenCache 缓存按 (userID, platform) 维度的 IM token。
+// IMTokenCache 缓存按会话（sid）维度的 IM token。
+// 同一用户在同一平台可能有多个会话，token 必须按会话隔离，不能跨会话复用；
+// userID 参与键的构成，仅用于排查时按用户定位，隔离维度仍是 sessionID。
 type IMTokenCache interface {
-	Get(ctx context.Context, userID string, platform int8) (token string, expireAt time.Time, ok bool, err error)
-	Set(ctx context.Context, userID string, platform int8, token string, expireAt time.Time, ttl time.Duration) error
-	// Delete 清除指定平台的缓存；注销时按平台逐个删除，不使用 SCAN。
-	Delete(ctx context.Context, userID string, platform int8) error
+	Get(ctx context.Context, userID string, sessionID int64) (token string, expireAt time.Time, ok bool, err error)
+	Set(ctx context.Context, userID string, sessionID int64, token string, expireAt time.Time, ttl time.Duration) error
+	// Delete 清除指定会话的缓存；注销或撤销会话时按会话逐个删除，不使用 SCAN。
+	Delete(ctx context.Context, userID string, sessionID int64) error
 }

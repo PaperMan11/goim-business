@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	domain "goim-business/internal/domain/group"
+	"goim-business/internal/pkg/convert"
 	"goim-business/internal/pkg/errcode"
 	"goim-business/internal/pkg/logger"
 	"goim-business/internal/pkg/timex"
@@ -179,10 +179,16 @@ func (s *Service) Update(ctx context.Context, userID int64, groupID string, in t
 	if err := validateUpdate(&in); err != nil {
 		return err
 	}
-	// IM 侧：只要有可写字段就调用。
+	// IM 侧：只提交传入的字段，未传字段保持不变。
 	if in.GroupName != nil || in.Notification != nil || in.Introduction != nil || in.FaceURL != nil || in.NeedVerification != nil {
-		name, notification, introduction, faceURL := derefStr(in.GroupName), derefStr(in.Notification), derefStr(in.Introduction), derefStr(in.FaceURL)
-		if err := s.groups.SetGroupInfo(ctx, groupID, name, notification, introduction, faceURL, in.NeedVerification); err != nil {
+		if err := s.groups.SetGroupInfo(ctx, groupID, ports.GroupInfoUpdate{
+			GroupName:        trimPtr(in.GroupName),
+			Notification:     trimPtr(in.Notification),
+			Introduction:     trimPtr(in.Introduction),
+			FaceURL:          trimPtr(in.FaceURL),
+			NeedVerification: in.NeedVerification,
+		}); err != nil {
+			s.log.Errorf("群资料更新失败: groupID=%s, err=%v", groupID, err)
 			return s.groupErr("更新群资料", err)
 		}
 	}
@@ -385,7 +391,7 @@ func (s *Service) RemoveAdmins(ctx context.Context, userID int64, groupID string
 	return s.setAdmins(ctx, userID, groupID, in.UserIDs, false)
 }
 
-func (s *Service) setAdmins(ctx context.Context, _ int64, groupID string, userIDs []string, isAdmin bool) error {
+func (s *Service) setAdmins(ctx context.Context, userID int64, groupID string, userIDs []string, isAdmin bool) error {
 	if err := s.ensureEnabled(); err != nil {
 		return err
 	}
@@ -420,6 +426,10 @@ func (s *Service) ensureEnabled() error {
 func (s *Service) groupErr(op string, err error) error {
 	switch {
 	case errors.Is(err, ports.ErrGroupDisabled):
+		return errcode.ErrDependency.WithMessage("IM 未启用，群组功能不可用")
+	case errors.Is(err, ports.ErrNoSession):
+		return errcode.ErrDependency.WithMessage("登录会话已失效，请重新登录后重试")
+	case errors.Is(err, ports.ErrIMNotReady):
 		return errcode.ErrDependency.WithMessage("IM 未启用，群组功能不可用")
 	case errors.Is(err, ports.ErrGroupNotFound), errors.Is(err, ports.ErrGroupDismissed), errors.Is(err, ports.ErrGroupAlreadyDismissed):
 		return errcode.ErrNotFound.WithMessage("群组不存在或已解散")
@@ -681,7 +691,7 @@ func normalizePage(page, size int32) (int32, int32, error) {
 }
 
 func parseUserID(raw string) (int64, bool) {
-	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	id, err := convert.ToInt64E(strings.TrimSpace(raw))
 	if err != nil || id <= 0 {
 		return 0, false
 	}
@@ -689,12 +699,14 @@ func parseUserID(raw string) (int64, bool) {
 }
 
 func formatUserID(userID int64) string {
-	return strconv.FormatInt(userID, 10)
+	return convert.ToString(userID)
 }
 
-func derefStr(p *string) string {
+// trimPtr 去空格并保留 nil 语义：nil 表示不修改该字段，空串表示显式清空。
+func trimPtr(p *string) *string {
 	if p == nil {
-		return ""
+		return nil
 	}
-	return strings.TrimSpace(*p)
+	value := strings.TrimSpace(*p)
+	return &value
 }

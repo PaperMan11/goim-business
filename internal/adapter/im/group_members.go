@@ -15,12 +15,13 @@ const groupMemberCacheTTL = 60 * time.Second
 // 先读 Redis 缓存，未命中或缓存异常时回源，并且只缓存远程成功的结果。
 type GroupMembers struct {
 	client *goim.Client
+	tokens *SessionTokenSource
 	cache  *cache.GroupMemberCache
 }
 
-// NewGroupMembers 构造群成员查询适配器。
-func NewGroupMembers(client *goim.Client, memberCache *cache.GroupMemberCache) *GroupMembers {
-	return &GroupMembers{client: client, cache: memberCache}
+// NewGroupMembers 构造群成员查询适配器；tokens 提供当前会话的 IM token。
+func NewGroupMembers(client *goim.Client, tokens *SessionTokenSource, memberCache *cache.GroupMemberCache) *GroupMembers {
+	return &GroupMembers{client: client, tokens: tokens, cache: memberCache}
 }
 
 // MemberUserIDs 返回群成员用户 ID；命中缓存时不再调用 goim。
@@ -29,6 +30,10 @@ func (g *GroupMembers) MemberUserIDs(ctx context.Context, groupID string) ([]str
 		return members, nil
 	}
 
+	ctx, err := asCaller(ctx, g.tokens)
+	if err != nil {
+		return nil, err
+	}
 	members, err := g.client.GroupMemberUserIDs(ctx, groupID)
 	if err != nil {
 		return nil, err

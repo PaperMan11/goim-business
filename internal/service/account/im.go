@@ -42,13 +42,17 @@ func (s *Service) provisionIM(ctx context.Context, user *domain.User) error {
 	return s.imSync.Provision(ctx, user)
 }
 
-// IMToken 为指定用户与平台兑换 IM token，命中缓存时直接返回。
-func (s *Service) IMToken(ctx context.Context, userID int64, platform int8) (*types.IMTokenResp, error) {
+// IMToken 为指定会话兑换 IM token，命中缓存时直接返回。
+// 缓存按会话（sid）隔离：同一用户在同一平台的多个会话各自持有独立的 IM token。
+func (s *Service) IMToken(ctx context.Context, userID int64, platform int8, sessionID int64) (*types.IMTokenResp, error) {
 	if s.im == nil || !s.im.Enabled() {
 		return nil, errcode.ErrDependency.WithMessage("IM 未启用")
 	}
 	if platform < 1 || platform == 10 || platform > 11 {
 		return nil, errcode.ErrInvalidParam.WithMessage("平台不支持")
+	}
+	if sessionID <= 0 {
+		return nil, errcode.ErrUnauthenticated
 	}
 
 	user, err := s.users.GetByID(ctx, userID)
@@ -76,10 +80,10 @@ func (s *Service) IMToken(ctx context.Context, userID int64, platform int8) (*ty
 	hit := false
 	if s.imTokens != nil {
 		var cacheErr error
-		tokenValue, expireAt, hit, cacheErr = s.imTokens.Get(ctx, key, platform)
+		tokenValue, expireAt, hit, cacheErr = s.imTokens.Get(ctx, key, sessionID)
 		if cacheErr != nil {
 			// 缓存读失败按未命中处理，不让 IM token 兑换被 Redis 拖垮。
-			s.log.Errorf("读取 IM token 缓存失败: user_id=%d, platform=%d, err=%v", userID, platform, cacheErr)
+			s.log.Errorf("读取 IM token 缓存失败: sid=%d, err=%v", sessionID, cacheErr)
 			hit = false
 		}
 	}
@@ -95,8 +99,8 @@ func (s *Service) IMToken(ctx context.Context, userID int64, platform int8) (*ty
 	expireAt = tok.ExpireAt
 	if s.imTokens != nil {
 		if ttl := expireAt.Sub(s.now()) - imTokenTTLGuard; ttl > 0 {
-			if err := s.imTokens.Set(ctx, key, platform, tok.Value, expireAt, ttl); err != nil {
-				s.log.Errorf("写入 IM token 缓存失败: user_id=%d, platform=%d, err=%v", userID, platform, err)
+			if err := s.imTokens.Set(ctx, key, sessionID, tok.Value, expireAt, ttl); err != nil {
+				s.log.Errorf("写入 IM token 缓存失败: sid=%d, err=%v", sessionID, err)
 			}
 		}
 	}

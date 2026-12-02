@@ -167,7 +167,9 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		lock.WithRetryStrategy(lock.ExponentialBackoff(50*time.Millisecond, 500*time.Millisecond)),
 		lock.WithMaxRetries(5),
 	)
-	imAdapter := imadapter.NewClient(a.IM)
+	// 用户发起的 IM 调用统一以当前登录会话的身份发起：token 按 sid 兑换与缓存。
+	sessionTokens := imadapter.NewSessionTokenSource(a.IM, a.IMTokenCache)
+	imAdapter := imadapter.NewClient(a.IM, imadapter.WithSessionTokens(sessionTokens))
 
 	a.AccountService = account.NewService(
 		a.Users,
@@ -237,7 +239,7 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 			PresignExpire:          cfg.Storage.PresignExpire,
 			MultipartPresignExpire: cfg.Storage.MultipartPresignExpire,
 			PublicObjectURL:        cfg.Storage.PublicObjectURL,
-			GroupMembers:           imadapter.NewGroupMembers(a.IM, cache.NewGroupMemberCache(a.Redis, a.KeyPrefix)),
+			GroupMembers:           imadapter.NewGroupMembers(a.IM, sessionTokens, cache.NewGroupMemberCache(a.Redis, a.KeyPrefix)),
 		},
 		log.Sugar(),
 	)
