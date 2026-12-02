@@ -51,6 +51,9 @@ const (
 	methodCancelMuteGroupMember = "cancel_mute_group_member"
 	methodMuteGroup             = "mute_group"
 	methodCancelMuteGroup       = "cancel_mute_group"
+
+	methodGetRecvGroupApplicationList = "get_recv_group_applicationList"
+	methodGroupApplicationResponse    = "group_application_response"
 )
 
 func groupPagination(page, size int32) relationPagination {
@@ -451,6 +454,84 @@ func (c *Client) GroupMemberUserIDs(ctx context.Context, groupID string) ([]stri
 		return nil, err
 	}
 	return r.UserIDs, nil
+}
+
+// PublicUserInfo 是入群申请里的申请人公开信息，字段对齐 sdkws.PublicUserInfo。
+type PublicUserInfo struct {
+	UserID   string `json:"userID"`
+	Nickname string `json:"nickname"`
+	FaceURL  string `json:"faceURL"`
+	Ex       string `json:"ex"`
+}
+
+// GroupRequest 是入群申请条目，字段对齐 sdkws.GroupRequest。
+type GroupRequest struct {
+	UserInfo      PublicUserInfo `json:"userInfo"`
+	GroupInfo     GroupInfo      `json:"groupInfo"`
+	HandleResult  int32          `json:"handleResult"`
+	ReqMsg        string         `json:"reqMsg"`
+	HandleMsg     string         `json:"handleMsg"`
+	ReqTime       int64          `json:"reqTime"`
+	HandleUserID  string         `json:"handleUserID"`
+	HandleTime    int64          `json:"handleTime"`
+	Ex            string         `json:"ex"`
+	JoinSource    int32          `json:"joinSource"`
+	InviterUserID string         `json:"inviterUserID"`
+}
+
+// GetRecvGroupApplicationListRequest 是 /group/get_recv_group_applicationList 的请求体。
+type GetRecvGroupApplicationListRequest struct {
+	Pagination    relationPagination `json:"pagination"`
+	FromUserID    string             `json:"fromUserID"`
+	GroupIDs      []string           `json:"groupIDs,omitempty"`
+	HandleResults []int32            `json:"handleResults,omitempty"`
+}
+
+type groupApplicationListResponse struct {
+	Total         int32          `json:"total"`
+	GroupRequests []GroupRequest `json:"groupRequests"`
+}
+
+// GetRecvGroupApplicationList 查询指定群的入群申请（管理员/群主视角），按申请时间倒序。
+func (c *Client) GetRecvGroupApplicationList(ctx context.Context, adminUserID, groupID string, page, size int32) ([]GroupRequest, int32, error) {
+	if !c.Enabled() {
+		return nil, 0, ErrDisabled
+	}
+	adminUserID = strings.TrimSpace(adminUserID)
+	groupID = strings.TrimSpace(groupID)
+	if adminUserID == "" || groupID == "" {
+		return nil, 0, errors.New("goim get_recv_group_applicationList 缺少 fromUserID 或 groupID")
+	}
+	var resp groupApplicationListResponse
+	if err := c.doAsUser(ctx, methodGetRecvGroupApplicationList, "/group/get_recv_group_applicationList",
+		GetRecvGroupApplicationListRequest{
+			Pagination: groupPagination(page, size),
+			FromUserID: adminUserID,
+			GroupIDs:   []string{groupID},
+		}, &resp); err != nil {
+		return nil, 0, err
+	}
+	return resp.GroupRequests, resp.Total, nil
+}
+
+// GroupApplicationResponseRequest 是 /group/group_application_response 的请求体。
+// HandleResult 以 goim im-api 为准：1=同意，2=拒绝（落库后映射为 1/-1）。
+type GroupApplicationResponseRequest struct {
+	GroupID      string `json:"groupID"`
+	FromUserID   string `json:"fromUserID"`
+	HandledMsg   string `json:"handledMsg"`
+	HandleResult int32  `json:"handleResult"`
+}
+
+// GroupApplicationResponse 处理入群申请（同意/拒绝）。
+func (c *Client) GroupApplicationResponse(ctx context.Context, req GroupApplicationResponseRequest) error {
+	if !c.Enabled() {
+		return ErrDisabled
+	}
+	if strings.TrimSpace(req.GroupID) == "" || strings.TrimSpace(req.FromUserID) == "" {
+		return errors.New("goim group_application_response 缺少 groupID 或 fromUserID")
+	}
+	return c.doAsUser(ctx, methodGroupApplicationResponse, "/group/group_application_response", req, nil)
 }
 
 // parseGoimCreateTime 把 goim 返回的 createTime 毫秒时间戳转成 time.Time UTC。

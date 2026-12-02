@@ -64,6 +64,20 @@ type GroupInfoUpdate struct {
 	NeedVerification *int32
 }
 
+// GroupApplication 是 IM 侧返回的入群申请。
+type GroupApplication struct {
+	UserID        string
+	Nickname      string
+	FaceURL       string
+	ReqMsg        string
+	ReqTime       time.Time
+	HandleResult  int32
+	HandleMsg     string
+	HandleTime    time.Time
+	JoinSource    int32
+	InviterUserID string
+}
+
 // IMGroupClient 是 IMClient 的子接口，封装 IM 侧的群组能力。
 // 实现必须把 im-api 业务码映射为上述端口错误。
 // 调用者身份由 ctx 中的登录会话决定：实现必须以该会话的 IM token 调用，不得回退 admin token。
@@ -84,6 +98,10 @@ type IMGroupClient interface {
 	QuitGroup(ctx context.Context, groupID, userID string) error
 	// GetGroupMemberList 分页查询群成员。
 	GetGroupMemberList(ctx context.Context, groupID string, page, size int32, keyword string) (*Page[GroupMember], error)
+	// GetRecvGroupApplicationList 分页查询指定群的入群申请（管理员/群主视角）。
+	GetRecvGroupApplicationList(ctx context.Context, adminUserID, groupID string, page, size int32) (*Page[GroupApplication], error)
+	// HandleGroupApplication 处理入群申请；approve=true 同意，false 拒绝。
+	HandleGroupApplication(ctx context.Context, groupID, fromUserID, handledMsg string, approve bool) error
 	// InviteUserToGroup 批量邀请用户入群。
 	InviteUserToGroup(ctx context.Context, groupID string, userIDs []string, reason string) error
 	// KickGroupMember 批量踢人。

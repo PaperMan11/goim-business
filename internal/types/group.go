@@ -62,6 +62,12 @@ type GroupAdminRequest struct {
 	UserIDs []string `json:"userIDs" binding:"required"`
 }
 
+// GroupApplicationHandleRequest 是 POST /groups/{id}/applications/{userId} 的请求体。
+type GroupApplicationHandleRequest struct {
+	Approve   bool   `json:"approve"`
+	HandleMsg string `json:"handleMsg"`
+}
+
 // GroupView 是群列表/详情的返回项。
 type GroupView struct {
 	GroupID          string    `json:"groupId"`
@@ -103,4 +109,24 @@ type GroupMemberView struct {
 type GroupMemberListView struct {
 	Total int32             `json:"total"`
 	Items []GroupMemberView `json:"items"`
+}
+
+// GroupApplicationView 是入群申请条目。
+type GroupApplicationView struct {
+	UserID        string    `json:"userId"`
+	Nickname      string    `json:"nickname"`
+	FaceURL       string    `json:"faceURL"`
+	ReqMsg        string    `json:"reqMsg"`
+	ReqTime       time.Time `json:"reqTime"`
+	HandleResult  int32     `json:"handleResult"`
+	HandleMsg     string    `json:"handleMsg"`
+	HandleTime    time.Time `json:"handleTime"`
+	JoinSource    int32     `json:"joinSource"`
+	InviterUserID string    `json:"inviterUserID"`
+}
+
+// GroupApplicationListView 是 GET /groups/{id}/applications 的分页响应。
+type GroupApplicationListView struct {
+	Total int32                  `json:"total"`
+	Items []GroupApplicationView `json:"items"`
 }

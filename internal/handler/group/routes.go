@@ -27,6 +27,9 @@ func InitRoutes(r *gin.RouterGroup, a *app.App) {
 	groupRoute.POST("/:id/members", Invite(a))
 	groupRoute.DELETE("/:id/members/:userId", Kick(a))
 
+	groupRoute.GET("/:id/applications", ListApplications(a))
+	groupRoute.POST("/:id/applications/:userId", HandleApplication(a))
+
 	groupRoute.POST("/:id/transfer", Transfer(a))
 
 	groupRoute.POST("/:id/admins", AddAdmins(a))

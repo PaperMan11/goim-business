@@ -206,6 +206,39 @@ func RemoveAdmins(a *app.App) gin.HandlerFunc {
 	}
 }
 
+// ListApplications GET /biz-api/v1/groups/:id/applications
+func ListApplications(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		page, size, err := pageParams(c)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		view, err := a.GroupService.ListApplications(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), page, size)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, view)
+	}
+}
+
+// HandleApplication POST /biz-api/v1/groups/:id/applications/:userId
+func HandleApplication(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupApplicationHandleRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		if err := a.GroupService.HandleApplication(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), c.Param("userId"), req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
 func pageParams(c *gin.Context) (int32, int32, error) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))

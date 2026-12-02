@@ -183,6 +183,59 @@ func (c *Client) GetGroupMemberList(ctx context.Context, groupID string, page, s
 	return &ports.Page[ports.GroupMember]{Total: total, Items: items}, nil
 }
 
+// GetRecvGroupApplicationList 封装 /group/get_recv_group_applicationList。
+func (c *Client) GetRecvGroupApplicationList(ctx context.Context, adminUserID, groupID string, page, size int32) (*ports.Page[ports.GroupApplication], error) {
+	if !c.Enabled() {
+		return nil, ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return nil, err
+	}
+	requests, total, err := c.client.GetRecvGroupApplicationList(ctx, adminUserID, groupID, page, size)
+	if err != nil {
+		return nil, mapGroupErr(err)
+	}
+	items := make([]ports.GroupApplication, 0, len(requests))
+	for _, r := range requests {
+		items = append(items, ports.GroupApplication{
+			UserID:        r.UserInfo.UserID,
+			Nickname:      r.UserInfo.Nickname,
+			FaceURL:       r.UserInfo.FaceURL,
+			ReqMsg:        r.ReqMsg,
+			ReqTime:       parseGoimMs(r.ReqTime),
+			HandleResult:  r.HandleResult,
+			HandleMsg:     r.HandleMsg,
+			HandleTime:    parseGoimMs(r.HandleTime),
+			JoinSource:    r.JoinSource,
+			InviterUserID: r.InviterUserID,
+		})
+	}
+	return &ports.Page[ports.GroupApplication]{Total: total, Items: items}, nil
+}
+
+// HandleGroupApplication 封装 /group/group_application_response。
+// im-api 的 handleResult 取值为 1=同意、2=拒绝。
+func (c *Client) HandleGroupApplication(ctx context.Context, groupID, fromUserID, handledMsg string, approve bool) error {
+	if !c.Enabled() {
+		return ports.ErrGroupDisabled
+	}
+	ctx, err := asCaller(ctx, c.tokens)
+	if err != nil {
+		return err
+	}
+	handleResult := int32(1)
+	if !approve {
+		handleResult = 2
+	}
+	return mapGroupErr(c.client.GroupApplicationResponse(ctx, goim.GroupApplicationResponseRequest{
+		GroupID:      groupID,
+		FromUserID:   fromUserID,
+		HandledMsg:   handledMsg,
+		HandleResult: handleResult,
+	}))
+}
+
 // InviteUserToGroup 封装 /group/invite_user_to_group。
 func (c *Client) InviteUserToGroup(ctx context.Context, groupID string, userIDs []string, reason string) error {
 	if !c.Enabled() {

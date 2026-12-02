@@ -26,6 +26,7 @@ const (
 	maxNotificationLen = 256
 	maxIntroductionLen = 1024
 	maxBusinessNoteLen = 256
+	maxHandleMsgLen    = 256
 	maxUserIDsPerOp    = 50
 )
 
@@ -312,6 +313,53 @@ func (s *Service) ListMembers(ctx context.Context, userID int64, groupID string,
 	return &types.GroupMemberListView{Total: total, Items: paginateMembers(items, page, size)}, nil
 }
 
+// ListApplications 分页查询群的入群申请（管理员/群主视角）。
+// 申请事实以 goim 为准，昵称/头像优先取业务侧账号资料。
+func (s *Service) ListApplications(ctx context.Context, userID int64, groupID string, page, size int32) (*types.GroupApplicationListView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	page, size, err := normalizePage(page, size)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.groups.GetRecvGroupApplicationList(ctx, formatUserID(userID), groupID, page, size)
+	if err != nil {
+		return nil, s.groupErr("查询入群申请", err)
+	}
+	return &types.GroupApplicationListView{
+		Total: result.Total,
+		Items: s.enrichApplications(ctx, result.Items),
+	}, nil
+}
+
+// HandleApplication 处理入群申请：approve=true 同意，false 拒绝。
+func (s *Service) HandleApplication(ctx context.Context, userID int64, groupID, applicantID string, in types.GroupApplicationHandleRequest) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	applicantID = strings.TrimSpace(applicantID)
+	if _, ok := parseUserID(applicantID); !ok {
+		return errcode.ErrInvalidParam.WithMessage("userId 格式非法")
+	}
+	msg := strings.TrimSpace(in.HandleMsg)
+	if len([]rune(msg)) > maxHandleMsgLen {
+		return errcode.ErrInvalidParam.WithMessage("handleMsg 超出长度上限")
+	}
+	if err := s.groups.HandleGroupApplication(ctx, groupID, applicantID, msg, in.Approve); err != nil {
+		return s.groupErr("处理入群申请", err)
+	}
+	return nil
+}
+
 // Invite 批量邀请用户入群。
 func (s *Service) Invite(ctx context.Context, userID int64, groupID string, in types.GroupInviteRequest) error {
 	if err := s.ensureEnabled(); err != nil {
@@ -485,16 +533,16 @@ func (s *Service) localExtension(ctx context.Context, groupID string) domain.Ext
 	return *ext
 }
 
-// localProfiles 批量读取当前页成员的业务侧公开资料，用于覆盖 IM 群名片。
-// 资料读取是可选增强：失败只记日志、返回空 map，列表仍以 IM 值兜底。
-func (s *Service) localProfiles(ctx context.Context, members []ports.GroupMember) map[int64]ports.UserPublicProfile {
+// localProfiles 批量读取指定用户的业务侧公开资料，用于覆盖 IM 返回的昵称/头像。
+// 资料读取是可选增强：失败只记日志、返回空 map，展示仍以 IM 值兜底。
+func (s *Service) localProfiles(ctx context.Context, userIDs []string) map[int64]ports.UserPublicProfile {
 	if s.profiles == nil {
 		return nil
 	}
-	ids := make([]int64, 0, len(members))
-	seen := make(map[int64]struct{}, len(members))
-	for _, m := range members {
-		id, ok := parseUserID(m.UserID)
+	ids := make([]int64, 0, len(userIDs))
+	seen := make(map[int64]struct{}, len(userIDs))
+	for _, uid := range userIDs {
+		id, ok := parseUserID(uid)
 		if !ok {
 			continue
 		}
@@ -536,7 +584,11 @@ func (s *Service) resolveAvatarURL(key string) string {
 
 // enrichMembers 用业务侧账号资料覆盖成员的昵称/头像；biz 未命中时回退 IM 群名片值。
 func (s *Service) enrichMembers(ctx context.Context, members []ports.GroupMember) []types.GroupMemberView {
-	profiles := s.localProfiles(ctx, members)
+	ids := make([]string, 0, len(members))
+	for _, m := range members {
+		ids = append(ids, m.UserID)
+	}
+	profiles := s.localProfiles(ctx, ids)
 	items := make([]types.GroupMemberView, 0, len(members))
 	for _, m := range members {
 		nickname, faceURL := m.Nickname, m.FaceURL
@@ -558,6 +610,42 @@ func (s *Service) enrichMembers(ctx context.Context, members []ports.GroupMember
 			JoinTime:    m.JoinTime,
 			JoinSource:  m.JoinSource,
 			MuteEndTime: m.MuteEndTime,
+		})
+	}
+	return items
+}
+
+// enrichApplications 用业务侧账号资料覆盖申请人的昵称/头像；biz 未命中时回退 IM 值。
+func (s *Service) enrichApplications(ctx context.Context, apps []ports.GroupApplication) []types.GroupApplicationView {
+	ids := make([]string, 0, len(apps))
+	for _, a := range apps {
+		ids = append(ids, a.UserID)
+	}
+	profiles := s.localProfiles(ctx, ids)
+	items := make([]types.GroupApplicationView, 0, len(apps))
+	for _, a := range apps {
+		nickname, faceURL := a.Nickname, a.FaceURL
+		if uid, ok := parseUserID(a.UserID); ok {
+			if p, hit := profiles[uid]; hit {
+				if p.Nickname != "" {
+					nickname = p.Nickname
+				}
+				if url := s.resolveAvatarURL(p.AvatarKey); url != "" {
+					faceURL = url
+				}
+			}
+		}
+		items = append(items, types.GroupApplicationView{
+			UserID:        a.UserID,
+			Nickname:      nickname,
+			FaceURL:       faceURL,
+			ReqMsg:        a.ReqMsg,
+			ReqTime:       a.ReqTime,
+			HandleResult:  a.HandleResult,
+			HandleMsg:     a.HandleMsg,
+			HandleTime:    a.HandleTime,
+			JoinSource:    a.JoinSource,
+			InviterUserID: a.InviterUserID,
 		})
 	}
 	return items
