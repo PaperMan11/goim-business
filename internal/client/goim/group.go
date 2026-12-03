@@ -158,8 +158,9 @@ func (c *Client) SetGroupInfo(ctx context.Context, req SetGroupInfoRequest) erro
 }
 
 // GetJoinedGroupListRequest 是 /group/get_joined_group_list 的请求体。
+// goim 的字段名是 fromUserID，不能写成 userID，否则会被判为缺少用户 ID（1001）。
 type GetJoinedGroupListRequest struct {
-	UserID     string             `json:"userID"`
+	FromUserID string             `json:"fromUserID"`
 	Pagination relationPagination `json:"pagination"`
 }
 
@@ -179,7 +180,7 @@ func (c *Client) GetJoinedGroupList(ctx context.Context, userID string, page, si
 	}
 	var resp groupListResponse
 	if err := c.doAsUser(ctx, methodGetJoinedGroupList, "/group/get_joined_group_list",
-		GetJoinedGroupListRequest{UserID: userID, Pagination: groupPagination(page, size)}, &resp); err != nil {
+		GetJoinedGroupListRequest{FromUserID: userID, Pagination: groupPagination(page, size)}, &resp); err != nil {
 		return nil, 0, err
 	}
 	return resp.Groups, resp.Total, nil
@@ -347,7 +348,9 @@ func (c *Client) KickGroupMember(ctx context.Context, req KickGroupMemberRequest
 	return c.doAsUser(ctx, methodKickGroupMember, "/group/kick_group", req, nil)
 }
 
-// SetGroupMemberInfoRequest 是 /group/set_group_member_info 的请求体。
+// SetGroupMemberInfoRequest 是 /group/set_group_member_info 的成员条目。
+// goim 的请求体是 SetGroupMemberInfoReq{members:[...]}，成员必须放进 members 数组，
+// 平铺字段会被忽略并静默返回成功（设置角色看起来“无效”就是这个原因）。
 type SetGroupMemberInfoRequest struct {
 	GroupID   string  `json:"groupID"`
 	UserID    string  `json:"userID"`
@@ -355,18 +358,18 @@ type SetGroupMemberInfoRequest struct {
 	Nickname  *string `json:"nickname,omitempty"`
 }
 
-// MarshalJSON 把可选字段序列化为 goim 期望的 wrapperspb 形态 {"value":...}。
+// MarshalJSON 把成员条目包进 members 数组，并把可选字段序列化为 wrapperspb 形态 {"value":...}。
 // goim 的 SetGroupMemberInfo 用 wrapperspb.Int32Value/StringValue 接收可选字段，
 // 直接发裸值会得到 90001「cannot unmarshal ... into Go struct field」。
 func (r SetGroupMemberInfoRequest) MarshalJSON() ([]byte, error) {
-	body := map[string]any{"groupID": r.GroupID, "userID": r.UserID}
+	member := map[string]any{"groupID": r.GroupID, "userID": r.UserID}
 	if r.RoleLevel != nil {
-		body["roleLevel"] = protoWrapper{Value: *r.RoleLevel}
+		member["roleLevel"] = protoWrapper{Value: *r.RoleLevel}
 	}
 	if r.Nickname != nil {
-		body["nickname"] = protoWrapper{Value: *r.Nickname}
+		member["nickname"] = protoWrapper{Value: *r.Nickname}
 	}
-	return json.Marshal(body)
+	return json.Marshal(map[string]any{"members": []any{member}})
 }
 
 // SetGroupMemberInfo 更新群成员信息（roleLevel=1 为管理员，roleLevel=0 为普通成员）。

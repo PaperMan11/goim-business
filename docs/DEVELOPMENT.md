@@ -1362,6 +1362,8 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
   biz 侧用自定义 `MarshalJSON` 统一封装，调用方仍按 `*string/*int32` 传参。
 - 入群接口的 `inviterUserID` 在 goim 侧表示「入群用户本人」，不是邀请人，必须传操作者自身。
 - 管理员设置复用 `set_group_member_info` 的 `roleLevel` 字段，不单独建表。
+  该接口请求体是 `{members:[{groupID,userID,roleLevel:{value:N}}]}`；业务侧角色值为 1 管理员、2 群主、其余普通成员，
+  适配器负责与 goim 常量（60/100/20）双向转换，读取成员列表时也会归一化为 1/2/0。
 
 扩展表语义（✅）：
 

@@ -28,6 +28,43 @@ const (
 	codeGroupUserNotFound     = 1101
 )
 
+// 群成员角色等级：业务侧 1 管理员、2 群主、其余为普通成员；
+// goim 侧使用 constant.GroupAdmin=60、GroupOwner=100、GroupOrdinaryUsers=20。
+// 适配器负责双向转换，避免把业务值直接写进 goim（会被当成普通成员，表现为设置/取消管理员无效）。
+const (
+	roleLevelMember int32 = 0
+	roleLevelAdmin  int32 = 1
+	roleLevelOwner  int32 = 2
+
+	goimRoleLevelMember int32 = 20
+	goimRoleLevelAdmin  int32 = 60
+	goimRoleLevelOwner  int32 = 100
+)
+
+// toGoimRoleLevel 把业务角色值转换为 goim 角色值。
+func toGoimRoleLevel(roleLevel int32) int32 {
+	switch roleLevel {
+	case roleLevelAdmin:
+		return goimRoleLevelAdmin
+	case roleLevelOwner:
+		return goimRoleLevelOwner
+	default:
+		return goimRoleLevelMember
+	}
+}
+
+// toBizRoleLevel 把 goim 角色值转换为业务角色值。
+func toBizRoleLevel(roleLevel int32) int32 {
+	switch roleLevel {
+	case goimRoleLevelAdmin:
+		return roleLevelAdmin
+	case goimRoleLevelOwner:
+		return roleLevelOwner
+	default:
+		return roleLevelMember
+	}
+}
+
 // CreateGroup 封装 /group/create_group；以群主（当前会话用户）身份调用。
 func (c *Client) CreateGroup(ctx context.Context, name, notification, introduction, faceURL string, memberIDs, adminIDs []string, ownerUserID string, groupType, needVerification int32) (*ports.GroupInfo, error) {
 	if !c.Enabled() {
@@ -174,7 +211,7 @@ func (c *Client) GetGroupMemberList(ctx context.Context, groupID string, page, s
 			UserID:      m.UserID,
 			Nickname:    m.Nickname,
 			FaceURL:     m.FaceURL,
-			RoleLevel:   m.RoleLevel,
+			RoleLevel:   toBizRoleLevel(m.RoleLevel),
 			JoinTime:    parseGoimMs(m.JoinTime),
 			JoinSource:  m.JoinSource,
 			MuteEndTime: muteEnd,
@@ -297,6 +334,7 @@ func (c *Client) DismissGroup(ctx context.Context, groupID string) error {
 }
 
 // SetGroupMemberRole 封装 /group/set_group_member_info，只写 roleLevel。
+// roleLevel 为业务值：1 管理员、2 群主、其余普通成员，写入 goim 前转换为 60/100/20。
 func (c *Client) SetGroupMemberRole(ctx context.Context, groupID, userID string, roleLevel int32) error {
 	if !c.Enabled() {
 		return ports.ErrGroupDisabled
@@ -305,7 +343,7 @@ func (c *Client) SetGroupMemberRole(ctx context.Context, groupID, userID string,
 	if err != nil {
 		return err
 	}
-	r := roleLevel
+	r := toGoimRoleLevel(roleLevel)
 	return mapGroupErr(c.client.SetGroupMemberInfo(ctx, goim.SetGroupMemberInfoRequest{
 		GroupID:   groupID,
 		UserID:    userID,

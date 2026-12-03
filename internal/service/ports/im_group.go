@@ -110,7 +110,7 @@ type IMGroupClient interface {
 	TransferGroup(ctx context.Context, groupID, oldOwnerUserID, newOwnerUserID string) error
 	// DismissGroup 解散群（须为群主）。
 	DismissGroup(ctx context.Context, groupID string) error
-	// SetGroupMemberRole 调整群成员角色（roleLevel=1 管理员, 0 普通成员）。
+	// SetGroupMemberRole 调整群成员角色：roleLevel 1 管理员、2 群主、其余普通成员。
 	SetGroupMemberRole(ctx context.Context, groupID, userID string, roleLevel int32) error
 	// MuteGroupMember 禁言群成员；seconds=0 表示取消禁言。
 	MuteGroupMember(ctx context.Context, groupID, userID string, mutedSeconds uint32) error
