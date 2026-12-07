@@ -27,7 +27,7 @@ func TestOpenAPIAccountContract(t *testing.T) {
 	require.Equal(t, "/biz-api/v1", mustMap(t, servers[0])["url"])
 
 	paths := mustMap(t, spec["paths"])
-	require.Len(t, paths, 42, "只允许描述 42 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8、群组 8")
+	require.Len(t, paths, 46, "只允许描述 46 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8、群组 12")
 	for _, path := range []string{
 		"/account",
 		"/account/register",
@@ -69,6 +69,10 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"/groups/{id}/leave",
 		"/groups/{id}/members",
 		"/groups/{id}/members/{userId}",
+		"/groups/{id}/members/{userId}/mute",
+		"/groups/{id}/mute",
+		"/groups/{id}/applications",
+		"/groups/{id}/applications/{userId}",
 		"/groups/{id}/transfer",
 		"/groups/{id}/admins",
 	} {
@@ -129,8 +133,13 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"GroupJoinRequest",
 		"GroupInviteRequest",
 		"GroupKickRequest",
+		"GroupMuteMemberRequest",
 		"GroupTransferRequest",
 		"GroupAdminRequest",
+		"GroupApplicationHandleRequest",
+		"GroupApplicationView",
+		"GroupApplicationListView",
+		"GroupApplicationListResult",
 		"GroupView",
 		"GroupListView",
 		"GroupResult",
@@ -196,6 +205,12 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		{"/groups/{id}/members", "get"},
 		{"/groups/{id}/members", "post"},
 		{"/groups/{id}/members/{userId}", "delete"},
+		{"/groups/{id}/members/{userId}/mute", "post"},
+		{"/groups/{id}/members/{userId}/mute", "delete"},
+		{"/groups/{id}/mute", "post"},
+		{"/groups/{id}/mute", "delete"},
+		{"/groups/{id}/applications", "get"},
+		{"/groups/{id}/applications/{userId}", "post"},
 		{"/groups/{id}/transfer", "post"},
 		{"/groups/{id}/admins", "post"},
 		{"/groups/{id}/admins", "delete"},

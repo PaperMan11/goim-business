@@ -1340,6 +1340,12 @@ IM 开通补偿使用通用 `outbox_events` 表（见 §4.14，✅）。管理�
 | GET | `/groups/{id}/members` | 🔐 | 群成员列表（keyword 在业务侧过滤） | ✅ |
 | POST | `/groups/{id}/members` | 🔐 | 批量邀请入群 | ✅ |
 | DELETE | `/groups/{id}/members/{userId}` | 🔐 | 移除群成员 | ✅ |
+| POST | `/groups/{id}/members/{userId}/mute` | 🔐 | 禁言群成员（mutedSeconds 秒） | ✅ |
+| DELETE | `/groups/{id}/members/{userId}/mute` | 🔐 | 取消群成员禁言 | ✅ |
+| POST | `/groups/{id}/mute` | 🔐 | 全员禁言（仅群主） | ✅ |
+| DELETE | `/groups/{id}/mute` | 🔐 | 解除全员禁言（仅群主） | ✅ |
+| GET | `/groups/{id}/applications` | 🔐 | 入群申请列表（群主/管理员，page/pageSize） | ✅ |
+| POST | `/groups/{id}/applications/{userId}` | 🔐 | 处理入群申请（approve 同意/拒绝） | ✅ |
 | POST | `/groups/{id}/transfer` | 🔐 | 转让群主 | ✅ |
 | POST | `/groups/{id}/admins` | 🔐 | 设置管理员（roleLevel=1） | ✅ |
 | DELETE | `/groups/{id}/admins` | 🔐 | 解除管理员（roleLevel=0） | ✅ |

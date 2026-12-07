@@ -462,6 +462,58 @@ func (s *Service) setAdmins(ctx context.Context, userID int64, groupID string, u
 	return nil
 }
 
+// MuteGroup 全员禁言（仅群主可操作，权限由 IM 侧校验）。
+func (s *Service) MuteGroup(ctx context.Context, userID int64, groupID string) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.groups.MuteGroup(ctx, groupID); err != nil {
+		return s.groupErr("全员禁言", err)
+	}
+	return nil
+}
+
+// CancelMuteGroup 解除全员禁言（仅群主可操作）。
+func (s *Service) CancelMuteGroup(ctx context.Context, userID int64, groupID string) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.groups.CancelMuteGroup(ctx, groupID); err != nil {
+		return s.groupErr("解除全员禁言", err)
+	}
+	return nil
+}
+
+// MuteGroupMember 禁言群成员；seconds=0 表示取消禁言（群主/管理员可操作，权限由 IM 侧校验）。
+func (s *Service) MuteGroupMember(ctx context.Context, userID int64, groupID, target string, seconds uint32) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return errcode.ErrInvalidParam.WithMessage("userId 不能为空")
+	}
+	if _, ok := parseUserID(target); !ok {
+		return errcode.ErrInvalidParam.WithMessage("userId 格式非法")
+	}
+	if err := s.groups.MuteGroupMember(ctx, groupID, target, seconds); err != nil {
+		return s.groupErr("禁言成员", err)
+	}
+	return nil
+}
+
 // ensureEnabled 在 IM 未配置时快速失败。
 func (s *Service) ensureEnabled() error {
 	if s.groups == nil || !s.groups.Enabled() {

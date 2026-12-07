@@ -436,6 +436,28 @@
           }
         }
       },
+      "GroupApplicationListOK": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/GroupApplicationListResult"
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              ]
+            }
+          }
+        },
+        "description": "成功时 data 为 GroupApplicationListView（code=0）；\n业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。\n",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestID"
+          }
+        }
+      },
       "GroupMemberListOK": {
         "content": {
           "application/json": {
@@ -1870,6 +1892,143 @@
         ],
         "type": "object"
       },
+      "GroupApplicationHandleRequest": {
+        "description": "处理入群申请的请求；approve=true 同意，false 拒绝。",
+        "properties": {
+          "approve": {
+            "description": "是否同意入群申请。",
+            "example": true,
+            "type": "boolean"
+          },
+          "handleMsg": {
+            "description": "处理附言；最长 256 个字符。",
+            "example": "欢迎",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "GroupApplicationListResult": {
+        "description": "入群申请列表查询的成功响应体。",
+        "properties": {
+          "code": {
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GroupApplicationListView"
+          },
+          "msg": {
+            "example": "success",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ],
+        "type": "object"
+      },
+      "GroupApplicationListView": {
+        "description": "入群申请列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupApplicationView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "申请总数。",
+            "example": 3,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "GroupApplicationView": {
+        "description": "入群申请条目；申请事实以 IM 为准，昵称与头像优先取业务侧账号资料。",
+        "properties": {
+          "faceURL": {
+            "description": "申请人头像地址；为空表示未设置。",
+            "example": "https://files.example.com/public/avatar/123/0198c2f0.png",
+            "type": "string"
+          },
+          "handleMsg": {
+            "description": "处理附言；未处理时为空。",
+            "example": "",
+            "type": "string"
+          },
+          "handleResult": {
+            "description": "处理结果（以 IM 为准）：0 未处理、1 已同意、-1 已拒绝。",
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "handleTime": {
+            "description": "处理时间（UTC）；未处理时为零值时间。",
+            "example": "0001-01-01T00:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "inviterUserID": {
+            "description": "邀请人用户 ID；主动申请时为空。",
+            "example": "",
+            "type": "string"
+          },
+          "joinSource": {
+            "description": "入群来源，由 IM 定义。",
+            "example": 2,
+            "format": "int32",
+            "type": "integer"
+          },
+          "nickname": {
+            "description": "申请人昵称。",
+            "example": "Alice",
+            "type": "string"
+          },
+          "reqMsg": {
+            "description": "申请附言。",
+            "example": "想加入项目组",
+            "type": "string"
+          },
+          "reqTime": {
+            "description": "申请时间（UTC）。",
+            "example": "2026-12-01T08:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "description": "申请人用户 ID（十进制数字字符串）。",
+            "example": "123456789",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "nickname",
+          "faceURL",
+          "reqMsg",
+          "reqTime",
+          "handleResult",
+          "handleMsg",
+          "handleTime",
+          "joinSource",
+          "inviterUserID"
+        ],
+        "type": "object"
+      },
       "GroupCreateRequest": {
         "description": "创建群的请求；业务扩展字段写入本地 group_extensions 表。",
         "properties": {
@@ -2149,6 +2308,21 @@
           "joinTime",
           "joinSource",
           "muteEndTime"
+        ],
+        "type": "object"
+      },
+      "GroupMuteMemberRequest": {
+        "description": "禁言群成员的请求。",
+        "properties": {
+          "mutedSeconds": {
+            "description": "禁言时长（秒），必须大于 0。",
+            "example": 86400,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mutedSeconds"
         ],
         "type": "object"
       },
@@ -4182,6 +4356,75 @@
         ]
       }
     },
+    "/groups/{id}/applications": {
+      "get": {
+        "description": "分页返回本群收到的入群申请（群主/管理员视角）；申请事实以 IM 为准，\n昵称与头像优先取业务侧账号资料。\n错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "listGroupApplications",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GroupApplicationListOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "入群申请列表",
+        "tags": [
+          "Group"
+        ]
+      }
+    },
+    "/groups/{id}/applications/{userId}": {
+      "post": {
+        "description": "同意或拒绝指定用户的入群申请；仅群主/管理员可操作，权限由 IM 侧校验。\n无操作权限返回 1003，申请不存在或已处理返回 1004。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组或申请不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "handleGroupApplication",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          },
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupApplicationHandleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "处理入群申请",
+        "tags": [
+          "Group"
+        ]
+      }
+    },
     "/groups/{id}/join": {
       "post": {
         "description": "申请加入群；群开启入群验证时生成待审批申请，否则直接入群。\n群不存在或已解散返回 1004。请求体可为空。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1004 群组不存在、9001 服务内部错误、9002 依赖服务不可用。\n",
@@ -4350,6 +4593,118 @@
           }
         ],
         "summary": "移除群成员",
+        "tags": [
+          "Group"
+        ]
+      }
+    },
+    "/groups/{id}/members/{userId}/mute": {
+      "delete": {
+        "description": "取消指定成员的禁言；仅群主/管理员可操作，权限由 IM 侧校验，无操作权限返回 1003。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "cancelMuteGroupMember",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          },
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消群成员禁言",
+        "tags": [
+          "Group"
+        ]
+      },
+      "post": {
+        "description": "禁言指定成员，mutedSeconds 为时长（秒，必填且大于 0）；仅群主/管理员可操作，\n权限由 IM 侧校验，无操作权限返回 1003。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "muteGroupMember",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          },
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupMuteMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "禁言群成员",
+        "tags": [
+          "Group"
+        ]
+      }
+    },
+    "/groups/{id}/mute": {
+      "delete": {
+        "description": "解除全员禁言，仅群主可操作，权限由 IM 侧校验，无操作权限返回 1003。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "cancelMuteGroup",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "解除全员禁言",
+        "tags": [
+          "Group"
+        ]
+      },
+      "post": {
+        "description": "开启全员禁言，仅普通群支持；仅群主可操作，权限由 IM 侧校验，无操作权限返回 1003。\n错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、\n9001 服务内部错误、9002 依赖服务不可用。\n",
+        "operationId": "muteGroup",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmptyOK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全员禁言",
         "tags": [
           "Group"
         ]

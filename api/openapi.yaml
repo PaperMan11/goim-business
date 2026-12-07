@@ -1056,6 +1056,123 @@ paths:
         '200':
           $ref: '#/components/responses/EmptyOK'
 
+  /groups/{id}/mute:
+    post:
+      tags: [Group]
+      operationId: muteGroup
+      summary: 全员禁言
+      description: |
+        开启全员禁言，仅普通群支持；仅群主可操作，权限由 IM 侧校验，无操作权限返回 1003。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+    delete:
+      tags: [Group]
+      operationId: cancelMuteGroup
+      summary: 解除全员禁言
+      description: |
+        解除全员禁言，仅群主可操作，权限由 IM 侧校验，无操作权限返回 1003。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/members/{userId}/mute:
+    post:
+      tags: [Group]
+      operationId: muteGroupMember
+      summary: 禁言群成员
+      description: |
+        禁言指定成员，mutedSeconds 为时长（秒，必填且大于 0）；仅群主/管理员可操作，
+        权限由 IM 侧校验，无操作权限返回 1003。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/UserID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupMuteMemberRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+    delete:
+      tags: [Group]
+      operationId: cancelMuteGroupMember
+      summary: 取消群成员禁言
+      description: |
+        取消指定成员的禁言；仅群主/管理员可操作，权限由 IM 侧校验，无操作权限返回 1003。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/UserID'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/applications:
+    get:
+      tags: [Group]
+      operationId: listGroupApplications
+      summary: 入群申请列表
+      description: |
+        分页返回本群收到的入群申请（群主/管理员视角）；申请事实以 IM 为准，
+        昵称与头像优先取业务侧账号资料。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupApplicationListOK'
+
+  /groups/{id}/applications/{userId}:
+    post:
+      tags: [Group]
+      operationId: handleGroupApplication
+      summary: 处理入群申请
+      description: |
+        同意或拒绝指定用户的入群申请；仅群主/管理员可操作，权限由 IM 侧校验。
+        无操作权限返回 1003，申请不存在或已处理返回 1004。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组或申请不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/UserID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupApplicationHandleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1500,6 +1617,20 @@ components:
           schema:
             oneOf:
               - $ref: '#/components/schemas/GroupMemberListResult'
+              - $ref: '#/components/schemas/ErrorResponse'
+
+    GroupApplicationListOK:
+      description: |
+        成功时 data 为 GroupApplicationListView（code=0）；
+        业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/GroupApplicationListResult'
               - $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
@@ -3023,6 +3154,112 @@ components:
           items:
             type: string
           example: ["123456789"]
+
+    GroupMuteMemberRequest:
+      type: object
+      description: 禁言群成员的请求。
+      required: [mutedSeconds]
+      properties:
+        mutedSeconds:
+          type: integer
+          format: int32
+          description: 禁言时长（秒），必须大于 0。
+          example: 86400
+
+    GroupApplicationHandleRequest:
+      type: object
+      description: 处理入群申请的请求；approve=true 同意，false 拒绝。
+      required: [approve]
+      properties:
+        approve:
+          type: boolean
+          description: 是否同意入群申请。
+          example: true
+        handleMsg:
+          type: string
+          description: 处理附言；最长 256 个字符。
+          maxLength: 256
+          example: 欢迎
+
+    GroupApplicationView:
+      type: object
+      description: 入群申请条目；申请事实以 IM 为准，昵称与头像优先取业务侧账号资料。
+      required: [userId, nickname, faceURL, reqMsg, reqTime, handleResult, handleMsg, handleTime, joinSource, inviterUserID]
+      properties:
+        userId:
+          type: string
+          description: 申请人用户 ID（十进制数字字符串）。
+          example: "123456789"
+        nickname:
+          type: string
+          description: 申请人昵称。
+          example: Alice
+        faceURL:
+          type: string
+          description: 申请人头像地址；为空表示未设置。
+          example: "https://files.example.com/public/avatar/123/0198c2f0.png"
+        reqMsg:
+          type: string
+          description: 申请附言。
+          example: 想加入项目组
+        reqTime:
+          type: string
+          format: date-time
+          description: 申请时间（UTC）。
+          example: "2026-12-01T08:00:00Z"
+        handleResult:
+          type: integer
+          format: int32
+          description: 处理结果（以 IM 为准）：0 未处理、1 已同意、-1 已拒绝。
+          example: 0
+        handleMsg:
+          type: string
+          description: 处理附言；未处理时为空。
+          example: ""
+        handleTime:
+          type: string
+          format: date-time
+          description: 处理时间（UTC）；未处理时为零值时间。
+          example: "0001-01-01T00:00:00Z"
+        joinSource:
+          type: integer
+          format: int32
+          description: 入群来源，由 IM 定义。
+          example: 2
+        inviterUserID:
+          type: string
+          description: 邀请人用户 ID；主动申请时为空。
+          example: ""
+
+    GroupApplicationListView:
+      type: object
+      description: 入群申请列表响应。
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+          format: int32
+          description: 申请总数。
+          example: 3
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupApplicationView'
+
+    GroupApplicationListResult:
+      type: object
+      description: 入群申请列表查询的成功响应体。
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          format: int32
+          example: 0
+        msg:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/GroupApplicationListView'
 
     GroupView:
       type: object

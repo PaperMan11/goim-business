@@ -206,6 +206,56 @@ func RemoveAdmins(a *app.App) gin.HandlerFunc {
 	}
 }
 
+// MuteGroup POST /biz-api/v1/groups/:id/mute
+func MuteGroup(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := a.GroupService.MuteGroup(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id")); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
+// CancelMuteGroup DELETE /biz-api/v1/groups/:id/mute
+func CancelMuteGroup(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := a.GroupService.CancelMuteGroup(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id")); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
+// MuteGroupMember POST /biz-api/v1/groups/:id/members/:userId/mute
+func MuteGroupMember(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupMuteMemberRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		if err := a.GroupService.MuteGroupMember(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), c.Param("userId"), req.MutedSeconds); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
+// CancelMuteGroupMember DELETE /biz-api/v1/groups/:id/members/:userId/mute
+func CancelMuteGroupMember(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// seconds=0 表示取消禁言
+		if err := a.GroupService.MuteGroupMember(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), c.Param("userId"), 0); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
 // ListApplications GET /biz-api/v1/groups/:id/applications
 func ListApplications(a *app.App) gin.HandlerFunc {
 	return func(c *gin.Context) {

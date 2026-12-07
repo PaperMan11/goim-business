@@ -52,6 +52,12 @@ type GroupKickRequest struct {
 	Reason string `json:"reason"`
 }
 
+// GroupMuteMemberRequest 是 POST /groups/{id}/members/{userId}/mute 的请求体。
+type GroupMuteMemberRequest struct {
+	// MutedSeconds 禁言时长（秒）。
+	MutedSeconds uint32 `json:"mutedSeconds"`
+}
+
 // GroupTransferRequest 是 POST /groups/{id}/transfer 的请求体。
 type GroupTransferRequest struct {
 	NewOwnerUserID string `json:"newOwnerUserID" binding:"required"`
