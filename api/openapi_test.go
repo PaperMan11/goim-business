@@ -27,7 +27,7 @@ func TestOpenAPIAccountContract(t *testing.T) {
 	require.Equal(t, "/biz-api/v1", mustMap(t, servers[0])["url"])
 
 	paths := mustMap(t, spec["paths"])
-	require.Len(t, paths, 46, "只允许描述 46 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8、群组 12")
+	require.Len(t, paths, 53, "只允许描述 53 条路径：账号 8、IM 3、资料 3、设备 2、配置 2、文件 8、好友 8、群组 19")
 	for _, path := range []string{
 		"/account",
 		"/account/register",
@@ -75,6 +75,13 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"/groups/{id}/applications/{userId}",
 		"/groups/{id}/transfer",
 		"/groups/{id}/admins",
+		"/groups/{id}/files",
+		"/groups/{id}/files/presign",
+		"/groups/{id}/files/complete",
+		"/groups/{id}/files/{fileId}",
+		"/groups/{id}/files/multipart/presign",
+		"/groups/{id}/files/multipart/complete",
+		"/groups/{id}/files/multipart/abort",
 	} {
 		require.Contains(t, paths, path)
 	}
@@ -140,6 +147,13 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		"GroupApplicationView",
 		"GroupApplicationListView",
 		"GroupApplicationListResult",
+		"GroupFilePresignRequest",
+		"GroupFileCompleteRequest",
+		"GroupFilePresignResp",
+		"GroupFileView",
+		"GroupFileListView",
+		"GroupFileMultipartCompleteRequest",
+		"GroupFileAbortMultipartRequest",
 		"GroupView",
 		"GroupListView",
 		"GroupResult",
@@ -214,6 +228,14 @@ func TestOpenAPIAccountContract(t *testing.T) {
 		{"/groups/{id}/transfer", "post"},
 		{"/groups/{id}/admins", "post"},
 		{"/groups/{id}/admins", "delete"},
+		{"/groups/{id}/files", "get"},
+		{"/groups/{id}/files/presign", "post"},
+		{"/groups/{id}/files/complete", "post"},
+		{"/groups/{id}/files/{fileId}", "get"},
+		{"/groups/{id}/files/{fileId}", "delete"},
+		{"/groups/{id}/files/multipart/presign", "post"},
+		{"/groups/{id}/files/multipart/complete", "post"},
+		{"/groups/{id}/files/multipart/abort", "post"},
 	}
 	for _, route := range authed {
 		op := mustMap(t, mustMap(t, paths[route.path])[route.method])

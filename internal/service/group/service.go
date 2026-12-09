@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	filedomain "goim-business/internal/domain/file"
 	domain "goim-business/internal/domain/group"
 	"goim-business/internal/pkg/convert"
 	"goim-business/internal/pkg/errcode"
 	"goim-business/internal/pkg/logger"
 	"goim-business/internal/pkg/timex"
+	"goim-business/internal/service/file"
 	"goim-business/internal/service/ports"
 	"goim-business/internal/types"
 )
@@ -28,12 +30,20 @@ const (
 	maxBusinessNoteLen = 256
 	maxHandleMsgLen    = 256
 	maxUserIDsPerOp    = 50
+	maxFileNameLen     = 255
 )
 
 // Service 是群组管理域服务。
 type Service struct {
 	groups     ports.IMGroupClient
 	extensions domain.Repository
+	// files 是群文件索引仓储。
+	files domain.FileRepository
+	// fileSvc 是文件服务（主链），提供 PresignUpload/Complete/URL/Delete/DeleteAsOwner；
+	// 群文件走 purpose=group_file，跨 owner 代删用 DeleteAsOwner。
+	fileSvc *file.Service
+	// tx 是显式事务边界，用于群文件索引落库与 file_objects ready 标记的原子提交。
+	tx ports.TxManager
 	// profiles 读取业务侧用户公开资料，用于覆盖 IM 返回的群名片（昵称/头像可能为空或不一致）。
 	profiles ports.UserProfileReader
 	// avatarURL 把头像对象 key 解析为公开访问 URL；可为 nil（此时仅接受已是 http(s) 的地址）。
@@ -43,10 +53,22 @@ type Service struct {
 }
 
 // NewService 构造群组管理服务。
-func NewService(groups ports.IMGroupClient, extensions domain.Repository, profiles ports.UserProfileReader, avatarURL func(string) string, log logger.Logger) *Service {
+func NewService(
+	groups ports.IMGroupClient,
+	extensions domain.Repository,
+	files domain.FileRepository,
+	fileSvc *file.Service,
+	tx ports.TxManager,
+	profiles ports.UserProfileReader,
+	avatarURL func(string) string,
+	log logger.Logger,
+) *Service {
 	return &Service{
 		groups:     groups,
 		extensions: extensions,
+		files:      files,
+		fileSvc:    fileSvc,
+		tx:         tx,
 		profiles:   profiles,
 		avatarURL:  avatarURL,
 		now:        timex.Now,
@@ -849,4 +871,493 @@ func trimPtr(p *string) *string {
 	}
 	value := strings.TrimSpace(*p)
 	return &value
+}
+
+// ===== 群文件 =====
+
+// UploadFilePresign 申请群文件直传 URL；内部走 file.Service.PresignUpload，
+// conversationID 由 groupID 构造（g_<id>/sg_<id>），对象键走 groupID 维度。
+// 客户端拿 presigned URL 直传 S3 后再调 CompleteUploadFile 收尾。
+func (s *Service) UploadFilePresign(ctx context.Context, userID int64, groupID string, in types.GroupFilePresignRequest) (*types.GroupFilePresignResp, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+	fileName := strings.TrimSpace(in.FileName)
+	if fileName == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 不能为空")
+	}
+	if len([]rune(fileName)) > maxFileNameLen {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 超出长度上限")
+	}
+	if err := s.ensureFileService(); err != nil {
+		return nil, err
+	}
+
+	// conversationID 直接传 groupID，file 域的 BindConversation 会校验合法性。
+	conversationID := filedomain.GroupConversationPrefix + groupID
+
+	presign, err := s.fileSvc.PresignUpload(ctx, userID, types.FilePresignRequest{
+		Purpose:        filedomain.PurposeGroupFile,
+		ConversationID: conversationID,
+		FileName:       fileName,
+		MIME:           in.MIME,
+		Size:           in.Size,
+		SHA256:         in.SHA256,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &types.GroupFilePresignResp{
+		FileID:    presign.FileID,
+		UploadURL: presign.UploadURL,
+		Method:    presign.Method,
+		Headers:   presign.Headers,
+		ExpiresAt: time.Unix(presign.ExpiresAt, 0),
+	}, nil
+}
+
+// UploadMultipartPresign 申请群文件分片上传预签名；内部走 file.Service.MultipartPresign，
+// purpose 固定为 group_file，conversationID 由 groupID 构造。
+// 客户端逐片 PUT 后再调 CompleteMultipartUploadFile 合并 + 落群索引。
+func (s *Service) UploadMultipartPresign(ctx context.Context, userID int64, groupID string, in types.GroupFilePresignRequest) (*types.MultipartPresignResp, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+	fileName := strings.TrimSpace(in.FileName)
+	if fileName == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 不能为空")
+	}
+	if len([]rune(fileName)) > maxFileNameLen {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 超出长度上限")
+	}
+	if err := s.ensureFileService(); err != nil {
+		return nil, err
+	}
+
+	conversationID := filedomain.GroupConversationPrefix + groupID
+	return s.fileSvc.MultipartPresign(ctx, userID, types.MultipartPresignRequest{
+		Purpose:        filedomain.PurposeGroupFile,
+		ConversationID: conversationID,
+		FileName:       fileName,
+		MIME:           in.MIME,
+		Size:           in.Size,
+		SHA256:         in.SHA256,
+	})
+}
+
+// CompleteUploadFile 校验 S3 对象已上传并落群文件索引；幂等，重复调用返回已存在的索引。
+// fileName 是群内展示名（客户端在 presign 和 complete 时都应带上，避免服务端猜文件名）。
+// 整个幂等检查 → file_objects ready 标记 → 群文件索引落库 放进同一个事务，保证原子性。
+func (s *Service) CompleteUploadFile(ctx context.Context, userID int64, groupID, fileID, fileName string) (*types.GroupFileView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	fileName = strings.TrimSpace(fileName)
+	if fileName == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 不能为空")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+	if err := s.ensureFileService(); err != nil {
+		return nil, err
+	}
+	if err := s.ensureTx(); err != nil {
+		return nil, err
+	}
+
+	now := s.now()
+	fileIDInt64 := convert.ToInt64(fileID)
+
+	var result *types.GroupFileView
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		// 幂等：如果已存在群索引，直接返回。
+		if existing, _ := s.files.GetByFileID(ctx, fileIDInt64); existing != nil {
+			result = s.toGroupFileView(existing, nil, s.resolveUploaderBrief(ctx, existing.UploaderID))
+			return nil
+		}
+
+		// 校验对象已上传并置 file_objects 为 ready（内部调 repo.MarkReady，走事务连接）。
+		view, err := s.fileSvc.Complete(ctx, userID, fileID)
+		if err != nil {
+			return err
+		}
+
+		// 落群文件索引（走同一个事务）。
+		gf := &domain.GroupFile{
+			GroupID:    groupID,
+			FileID:     fileIDInt64,
+			UploaderID: userID,
+			FileName:   fileName,
+			Size:       view.Size,
+			MIME:       view.MIME,
+			Status:     1,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		if err := s.files.Create(ctx, gf); err != nil {
+			// 并发插入时按 file_id 唯一键兜底幂等。
+			if dup, err2 := s.files.GetByFileID(ctx, fileIDInt64); err2 == nil && dup != nil {
+				result = s.toGroupFileView(dup, nil, s.resolveUploaderBrief(ctx, dup.UploaderID))
+				return nil
+			}
+			s.log.Errorf("落群文件索引失败: groupID=%s, fileID=%s, err=%v", groupID, fileID, err)
+			return errcode.ErrInternal
+		}
+		result = s.toGroupFileView(gf, nil, s.resolveUploaderBrief(ctx, gf.UploaderID))
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errcode.ErrInternal) {
+			return nil, err
+		}
+		// fileSvc.Complete 内部返回的错误（对象不存在、大小不匹配等）已包装成 errcode。
+		return nil, err
+	}
+	return result, nil
+}
+
+// CompleteMultipartUploadFile 合并群文件分片上传并落群文件索引。
+// fileName 是群内展示名（客户端在 presign 和 complete 时都应带上）。
+// 整个幂等检查 → S3 分片合并 → file_objects ready 标记 → 群文件索引落库 放进同一个事务。
+func (s *Service) CompleteMultipartUploadFile(ctx context.Context, userID int64, groupID, fileID, fileName string, parts []types.MultipartCompletedPart) (*types.GroupFileView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	fileName = strings.TrimSpace(fileName)
+	if fileName == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("fileName 不能为空")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+	if err := s.ensureFileService(); err != nil {
+		return nil, err
+	}
+	if err := s.ensureTx(); err != nil {
+		return nil, err
+	}
+
+	now := s.now()
+	fileIDInt64 := convert.ToInt64(fileID)
+
+	var result *types.GroupFileView
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		// 幂等。
+		if existing, _ := s.files.GetByFileID(ctx, fileIDInt64); existing != nil {
+			result = s.toGroupFileView(existing, nil, s.resolveUploaderBrief(ctx, existing.UploaderID))
+			return nil
+		}
+
+		// 合并分片 + HeadObject 校验 + MarkReady（file.Service.MultipartComplete 内部走事务连接）。
+		view, err := s.fileSvc.MultipartComplete(ctx, userID, fileID, types.MultipartCompleteRequest{Parts: parts})
+		if err != nil {
+			return err
+		}
+
+		gf := &domain.GroupFile{
+			GroupID:    groupID,
+			FileID:     fileIDInt64,
+			UploaderID: userID,
+			FileName:   fileName,
+			Size:       view.Size,
+			MIME:       view.MIME,
+			Status:     1,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		if err := s.files.Create(ctx, gf); err != nil {
+			if dup, err2 := s.files.GetByFileID(ctx, fileIDInt64); err2 == nil && dup != nil {
+				result = s.toGroupFileView(dup, nil, s.resolveUploaderBrief(ctx, dup.UploaderID))
+				return nil
+			}
+			s.log.Errorf("落群文件索引失败: groupID=%s, fileID=%s, err=%v", groupID, fileID, err)
+			return errcode.ErrInternal
+		}
+		result = s.toGroupFileView(gf, nil, s.resolveUploaderBrief(ctx, gf.UploaderID))
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errcode.ErrInternal) {
+			return nil, err
+		}
+		return nil, err
+	}
+	return result, nil
+}
+
+// AbortMultipartUploadFile 放弃未完成的群文件分片上传；已 ready 或已落群索引的文件不允许 abort。
+func (s *Service) AbortMultipartUploadFile(ctx context.Context, userID int64, groupID, fileID string) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return err
+	}
+	if err := s.ensureFileService(); err != nil {
+		return err
+	}
+	return s.fileSvc.MultipartAbort(ctx, userID, fileID)
+}
+
+// ListFiles 分页列出群文件；keyword 在 file_name 上做 LIKE。
+func (s *Service) ListFiles(ctx context.Context, userID int64, groupID, keyword string, page, pageSize int32) (*types.GroupFileListView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return nil, errcode.ErrInvalidParam.WithMessage("groupId 不能为空")
+	}
+	page, pageSize, err := normalizePage(page, pageSize)
+	if err != nil {
+		return nil, errcode.ErrInvalidParam.WithMessage(err.Error())
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+
+	keyword = strings.TrimSpace(keyword)
+	total, items, err := s.files.ListByGroup(ctx, groupID, keyword, page, pageSize)
+	if err != nil {
+		s.log.Errorf("群文件列表查询失败: groupID=%s, err=%v", groupID, err)
+		return nil, errcode.ErrInternal
+	}
+
+	// 批量读上传者资料。
+	uploaderIDs := make([]int64, 0, len(items))
+	seen := make(map[int64]struct{}, len(items))
+	for _, gf := range items {
+		if _, dup := seen[gf.UploaderID]; dup {
+			continue
+		}
+		seen[gf.UploaderID] = struct{}{}
+		uploaderIDs = append(uploaderIDs, gf.UploaderID)
+	}
+	uploaderBriefs := map[int64]*types.GroupFileUploaderBrief{}
+	if len(uploaderIDs) > 0 {
+		profiles, perr := s.profiles.GetByIDs(ctx, uploaderIDs)
+		if perr != nil {
+			s.log.Warnf("读取群文件上传者资料失败: err=%v", perr)
+		} else {
+			for _, p := range profiles {
+				brief := &types.GroupFileUploaderBrief{
+					UserID:   convert.ToString(p.UserID),
+					Nickname: p.Nickname,
+					FaceURL:  s.resolveAvatarURL(p.AvatarKey),
+				}
+				uploaderBriefs[p.UserID] = brief
+			}
+		}
+	}
+
+	views := make([]*types.GroupFileView, 0, len(items))
+	for _, gf := range items {
+		views = append(views, s.toGroupFileView(gf, nil, uploaderBriefs[gf.UploaderID]))
+	}
+	return &types.GroupFileListView{Page: page, PageSize: pageSize, Total: total, Items: views}, nil
+}
+
+// GetFile 获取群文件详情（含下载预签名 URL）。
+func (s *Service) GetFile(ctx context.Context, userID int64, groupID string, fileID int64) (*types.GroupFileView, error) {
+	if err := s.ensureEnabled(); err != nil {
+		return nil, err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" || fileID <= 0 {
+		return nil, errcode.ErrInvalidParam.WithMessage("参数非法")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return nil, err
+	}
+	if err := s.ensureFileService(); err != nil {
+		return nil, err
+	}
+
+	gf, err := s.files.GetByFileID(ctx, fileID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGroupFileNotFound) {
+			return nil, errcode.ErrNotFound.WithMessage("群文件不存在或已删除")
+		}
+		return nil, errcode.ErrInternal
+	}
+	if gf.GroupID != groupID {
+		return nil, errcode.ErrNotFound.WithMessage("群文件不存在或已删除")
+	}
+
+	var url *types.FileURLResp
+	if u, err := s.fileSvc.URL(ctx, userID, convert.ToString(gf.FileID)); err == nil {
+		url = u
+	} else {
+		s.log.Warnf("换取群文件下载 URL 失败: fileID=%d, err=%v", gf.FileID, err)
+	}
+	return s.toGroupFileView(gf, url, s.resolveUploaderBrief(ctx, gf.UploaderID)), nil
+}
+
+// DeleteFile 删除群文件（群主/管理员或上传者本人可操作）。
+func (s *Service) DeleteFile(ctx context.Context, userID int64, groupID string, fileID int64) error {
+	if err := s.ensureEnabled(); err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" || fileID <= 0 {
+		return errcode.ErrInvalidParam.WithMessage("参数非法")
+	}
+	if err := s.ensureGroupMember(ctx, groupID, userID); err != nil {
+		return err
+	}
+	if err := s.ensureFileService(); err != nil {
+		return err
+	}
+
+	gf, err := s.files.GetByFileID(ctx, fileID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGroupFileNotFound) {
+			return errcode.ErrNotFound.WithMessage("群文件不存在或已删除")
+		}
+		return errcode.ErrInternal
+	}
+	if gf.GroupID != groupID {
+		return errcode.ErrNotFound.WithMessage("群文件不存在或已删除")
+	}
+
+	ownerUserID := s.getGroupOwnerUserID(ctx, groupID)
+	isOwner := ownerUserID > 0 && ownerUserID == userID
+	isAdmin, _ := s.isGroupAdmin(ctx, groupID, userID)
+	if !isOwner && !isAdmin && gf.UploaderID != userID {
+		return errcode.ErrForbidden.WithMessage("无权删除此文件")
+	}
+
+	if _, err := s.files.SoftDeleteFile(ctx, fileID, userID, s.now()); err != nil {
+		s.log.Errorf("群文件索引软删失败: fileID=%d, err=%v", fileID, err)
+		return errcode.ErrInternal
+	}
+	fileIDStr := convert.ToString(gf.FileID)
+	if gf.UploaderID == userID {
+		// 上传者自删：owner 校验天然过。
+		if err := s.fileSvc.Delete(ctx, userID, fileIDStr); err != nil {
+			s.log.Warnf("群文件对象删除失败(owner): fileID=%d, err=%v", gf.FileID, err)
+		}
+	} else {
+		// 群主/管理员代删：按上传者 owner 放行，auditUser 记录操作人。
+		if err := s.fileSvc.DeleteAsOwner(ctx, userID, gf.UploaderID, fileIDStr); err != nil {
+			s.log.Warnf("群文件对象删除失败代删: fileID=%d, uploaderID=%d, err=%v", gf.FileID, gf.UploaderID, err)
+		}
+	}
+	return nil
+}
+
+// ensureGroupMember 校验用户是否在指定群内。
+func (s *Service) ensureGroupMember(ctx context.Context, groupID string, userID int64) error {
+	page, err := s.groups.GetGroupMemberList(ctx, groupID, 1, 100, "")
+	if err != nil {
+		return s.groupErr("校验群成员", err)
+	}
+	target := convert.ToString(userID)
+	for _, m := range page.Items {
+		if m.UserID == target {
+			return nil
+		}
+	}
+	return errcode.ErrForbidden.WithMessage("非群成员")
+}
+
+// ensureFileService 校验文件服务端口已装配。
+func (s *Service) ensureFileService() error {
+	if s.fileSvc == nil {
+		return errcode.ErrDependency.WithMessage("对象存储未配置")
+	}
+	return nil
+}
+
+func (s *Service) ensureTx() error {
+	if s.tx == nil {
+		return errcode.ErrDependency.WithMessage("事务管理器未配置")
+	}
+	return nil
+}
+
+// getGroupOwnerUserID 读取群主 userID；查不到返回 0。
+func (s *Service) getGroupOwnerUserID(ctx context.Context, groupID string) int64 {
+	infos, err := s.groups.GetGroupsInfo(ctx, []string{groupID})
+	if err != nil || len(infos) == 0 {
+		return 0
+	}
+	ownerID, _ := parseUserID(infos[0].OwnerUserID)
+	return ownerID
+}
+
+// isGroupAdmin 判断用户是否在群内角色为管理员（goim roleLevel=60）。
+func (s *Service) isGroupAdmin(ctx context.Context, groupID string, userID int64) (bool, error) {
+	page, err := s.groups.GetGroupMemberList(ctx, groupID, 1, 100, "")
+	if err != nil {
+		return false, err
+	}
+	target := convert.ToString(userID)
+	for _, m := range page.Items {
+		if m.UserID == target {
+			return m.RoleLevel == 60, nil
+		}
+	}
+	return false, nil
+}
+
+// toGroupFileView 把 domain.GroupFile 转为对外响应。
+func (s *Service) toGroupFileView(gf *domain.GroupFile, url *types.FileURLResp, uploader *types.GroupFileUploaderBrief) *types.GroupFileView {
+	view := &types.GroupFileView{
+		GroupFileID: convert.ToString(gf.ID),
+		FileID:      convert.ToString(gf.FileID),
+		FileName:    gf.FileName,
+		Size:        gf.Size,
+		MIME:        gf.MIME,
+		Status:      int32(gf.Status),
+		UploaderID:  convert.ToString(gf.UploaderID),
+		Uploader:    uploader,
+		CreatedAt:   gf.CreatedAt,
+	}
+	if url != nil {
+		view.DownloadURL = url.URL
+		view.URLExpireAt = time.Unix(url.ExpiresAt, 0)
+	}
+	return view
+}
+
+// resolveUploaderBrief 读取单个用户的公开资料并格式化为上传者简要视图；找不到或出错返回 nil。
+func (s *Service) resolveUploaderBrief(ctx context.Context, uploaderID int64) *types.GroupFileUploaderBrief {
+	profiles, err := s.profiles.GetByIDs(ctx, []int64{uploaderID})
+	if err != nil || len(profiles) == 0 {
+		return nil
+	}
+	p := profiles[0]
+	return &types.GroupFileUploaderBrief{
+		UserID:   convert.ToString(p.UserID),
+		Nickname: p.Nickname,
+		FaceURL:  s.resolveAvatarURL(p.AvatarKey),
+	}
 }

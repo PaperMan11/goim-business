@@ -136,3 +136,72 @@ type GroupApplicationListView struct {
 	Total int32                  `json:"total"`
 	Items []GroupApplicationView `json:"items"`
 }
+
+// ===== 群文件 =====
+
+// GroupFilePresignRequest 是申请群文件直传 URL 的请求体。
+type GroupFilePresignRequest struct {
+	FileName string `json:"fileName" binding:"required"`
+	MIME     string `json:"mime"`
+	Size     int64  `json:"size" binding:"required"`
+	SHA256   string `json:"sha256"`
+}
+
+// GroupFilePresignResp 是群文件直传申请的响应。
+type GroupFilePresignResp struct {
+	FileID    string            `json:"fileId"`
+	UploadURL string            `json:"uploadUrl"`
+	Method    string            `json:"method"`
+	Headers   map[string]string `json:"headers"`
+	ExpiresAt time.Time         `json:"expiresAt"`
+}
+
+// GroupFileUploaderBrief 是群文件上传者的简要资料。
+type GroupFileUploaderBrief struct {
+	UserID   string `json:"userId"`
+	Nickname string `json:"nickname"`
+	FaceURL  string `json:"faceURL"`
+}
+
+// GroupFileView 是群文件的对外视图。
+type GroupFileView struct {
+	GroupFileID string                  `json:"groupFileId"`
+	FileID      string                  `json:"fileId"`
+	FileName    string                  `json:"fileName"`
+	Size        int64                   `json:"size"`
+	MIME        string                  `json:"mime"`
+	Status      int32                   `json:"status"`
+	UploaderID  string                  `json:"uploaderId"`
+	Uploader    *GroupFileUploaderBrief `json:"uploader,omitempty"`
+	CreatedAt   time.Time               `json:"createdAt"`
+	// DownloadURL 是下载预签名 URL（仅 GetFile 返回，列表里不返回）。
+	DownloadURL string    `json:"downloadUrl,omitempty"`
+	URLExpireAt time.Time `json:"urlExpireAt,omitempty"`
+}
+
+// GroupFileListView 是群文件列表的响应。
+type GroupFileListView struct {
+	Page     int32            `json:"page"`
+	PageSize int32            `json:"pageSize"`
+	Total    int64            `json:"total"`
+	Items    []*GroupFileView `json:"items"`
+}
+
+// GroupFileCompleteRequest 是完成群文件上传的请求体。
+type GroupFileCompleteRequest struct {
+	FileID   string `json:"fileId" binding:"required"`
+	FileName string `json:"fileName" binding:"required"`
+}
+
+// GroupFileMultipartCompleteRequest 是完成群文件分片上传的请求体；
+// parts 由客户端逐片 PUT 成功后收集 PartNumber + ETag 上报。
+type GroupFileMultipartCompleteRequest struct {
+	FileID   string                   `json:"fileId" binding:"required"`
+	FileName string                   `json:"fileName" binding:"required"`
+	Parts    []MultipartCompletedPart `json:"parts" binding:"required,min=1,max=100,dive"`
+}
+
+// GroupFileAbortMultipartRequest 是放弃群文件分片上传的请求体。
+type GroupFileAbortMultipartRequest struct {
+	FileID string `json:"fileId" binding:"required"`
+}

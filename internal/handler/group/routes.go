@@ -39,4 +39,16 @@ func InitRoutes(r *gin.RouterGroup, a *app.App) {
 
 	groupRoute.POST("/:id/admins", AddAdmins(a))
 	groupRoute.DELETE("/:id/admins", RemoveAdmins(a))
+
+	// 群文件（扁平列表，暂不开放目录）。
+	groupRoute.POST("/:id/files/presign", PresignFile(a))
+	groupRoute.POST("/:id/files/complete", CompleteFile(a))
+	groupRoute.GET("/:id/files", ListFiles(a))
+	groupRoute.GET("/:id/files/:fileId", GetFile(a))
+	groupRoute.DELETE("/:id/files/:fileId", DeleteFile(a))
+
+	// 群文件分片上传（客户端逐片 PUT 后 complete 合并）。
+	groupRoute.POST("/:id/files/multipart/presign", PresignMultipartFile(a))
+	groupRoute.POST("/:id/files/multipart/complete", CompleteMultipartFile(a))
+	groupRoute.POST("/:id/files/multipart/abort", AbortMultipartFile(a))
 }

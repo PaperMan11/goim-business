@@ -20,6 +20,11 @@ const (
 	PurposeChatImage = "chat_image"
 	PurposeChatFile  = "chat_file"
 
+	// 群文件：对象落在私有命名空间，仅群成员可换取预签名 URL，
+	// 业务侧在 group_files 表额外存群级组织元数据（重命名、目录等）。
+	// conversationID 存群会话前缀标识（g_<id>/sg_<id>），便于复用会话成员校验。
+	PurposeGroupFile = "group_file"
+
 	// 私有用途：对象仅允许本人通过预签名 URL 访问。
 	PurposeAttachment = "attachment"
 )
@@ -116,9 +121,9 @@ func ValidateUpload(purpose, mime string, size int64, sha256 string) error {
 	return validateSHA256(sha256)
 }
 
-// ValidateMultipartUpload 校验分片上传申请；attachment 与 chat_file 支持分片。
+// ValidateMultipartUpload 校验分片上传申请；attachment、chat_file、group_file 支持分片。
 func ValidateMultipartUpload(purpose, mime string, size int64, sha256 string) error {
-	if purpose != PurposeAttachment && purpose != PurposeChatFile {
+	if purpose != PurposeAttachment && purpose != PurposeChatFile && purpose != PurposeGroupFile {
 		return ErrInvalidPurpose
 	}
 	if _, err := ExtForUpload(purpose, mime); err != nil {
@@ -138,13 +143,14 @@ func ValidateMultipartUpload(purpose, mime string, size int64, sha256 string) er
 }
 
 // MaxSingleUploadBytes 返回单次 PUT 可接受的大小上限。
+// group_file 与 attachment/chat_file 一致：不超过 8MB 走单文件 PUT，超过则要求分片。
 func MaxSingleUploadBytes(purpose string) int64 {
 	switch purpose {
 	case PurposeAvatar:
 		return MaxAvatarBytes
 	case PurposeChatImage:
 		return MaxChatImageBytes
-	case PurposeAttachment, PurposeChatFile:
+	case PurposeAttachment, PurposeChatFile, PurposeGroupFile:
 		return MultipartPartSize
 	default:
 		return 0
@@ -167,7 +173,7 @@ func IsPublicPurpose(purpose string) bool {
 // IsChatPurpose 表示该用途必须绑定会话，且仅会话成员可访问。
 func IsChatPurpose(purpose string) bool {
 	switch purpose {
-	case PurposeChatImage, PurposeChatFile:
+	case PurposeChatImage, PurposeChatFile, PurposeGroupFile:
 		return true
 	default:
 		return false
@@ -276,12 +282,20 @@ func IsPublicObjectKey(objectKey string) bool {
 	return strings.HasPrefix(key, PublicPrefix+"/")
 }
 
-// BuildObjectKey 统一生成对象 key：公开资源落在 public/<purpose>/<ownerID>/，私有资源落在 <purpose>/<ownerID>/。
+// BuildObjectKey 统一生成对象 key：公开资源落在 public/<purpose>/<ownerID>/，
+// 私有资源落在 <purpose>/<ownerID>/；群文件特殊处理为 <purpose>/<groupID>/，
+// 避免 ownerID 泄露群归属且便于 S3 路径级统计。
 func BuildObjectKey(purpose string, ownerID int64, token, ext string) string {
 	if IsPublicPurpose(purpose) {
 		return fmt.Sprintf("%s/%s/%d/%s.%s", PublicPrefix, purpose, ownerID, token, ext)
 	}
 	return fmt.Sprintf("%s/%d/%s.%s", purpose, ownerID, token, ext)
+}
+
+// BuildGroupObjectKey 为群文件生成对象 key：<purpose>/<groupID>/<uuid>.<ext>。
+// groupID 是群会话标识（g_<id>/sg_<id>），直接嵌入路径便于运维排查。
+func BuildGroupObjectKey(purpose, groupID, token, ext string) string {
+	return fmt.Sprintf("%s/%s/%s.%s", purpose, groupID, token, ext)
 }
 
 // NewFile 构造一条待上传记录；调用方需先完成校验并生成 objectKey。
@@ -390,7 +404,8 @@ func MaxSizeFor(purpose string) (int64, error) {
 		return MaxAvatarBytes, nil
 	case PurposeChatImage:
 		return MaxChatImageBytes, nil
-	case PurposeChatFile:
+	case PurposeChatFile, PurposeGroupFile:
+		// 群文件与聊天文件共用 200MB 上限；超过 8MB 时走分片上传。
 		return MaxChatFileBytes, nil
 	case PurposeAttachment:
 		return MaxAttachmentBytes, nil

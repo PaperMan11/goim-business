@@ -1056,6 +1056,266 @@ paths:
         '200':
           $ref: '#/components/responses/EmptyOK'
 
+  /groups/{id}/files/presign:
+    post:
+      tags: [Group]
+      operationId: presignGroupFileUpload
+      summary: 申请群文件直传 URL
+      description: |
+        申请群文件直传对象存储的预签名 URL；群成员可调用，仅支持不超过 8MB 的文件，
+        超过 8MB 时返回 1001 并提示改用 /groups/{id}/files/multipart/presign。
+        客户端拿 URL 直传 S3 后再调 Complete 收尾。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupFilePresignRequest'
+      responses:
+        '200':
+          description: |
+            成功时 data 为 GroupFilePresignResp（code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GroupFilePresignResp'
+                  - $ref: '#/components/schemas/ErrorResponse'
+
+  /groups/{id}/files/complete:
+    post:
+      tags: [Group]
+      operationId: completeGroupFileUpload
+      summary: 完成群文件上传
+      description: |
+        校验 S3 对象已上传并落群文件索引；幂等，重复调用返回已存在的索引。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupFileCompleteRequest'
+      responses:
+        '200':
+          description: |
+            成功时 data 为 GroupFileView（code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GroupFileView'
+                  - $ref: '#/components/schemas/ErrorResponse'
+
+  /groups/{id}/files:
+    get:
+      tags: [Group]
+      operationId: listGroupFiles
+      summary: 群文件列表
+      description: |
+        分页列出群文件；keyword 在 file_name 上做模糊匹配；
+        群成员可调用。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: keyword
+          in: query
+          schema:
+            type: string
+          description: file_name 模糊匹配关键字
+      responses:
+        '200':
+          description: |
+            成功时 data 为 GroupFileListView（code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GroupFileListView'
+                  - $ref: '#/components/schemas/ErrorResponse'
+
+  /groups/{id}/files/{fileId}:
+    get:
+      tags: [Group]
+      operationId: getGroupFile
+      summary: 群文件详情
+      description: |
+        获取群文件详情，含下载预签名 URL；群成员可调用。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 文件不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: 群文件索引 ID（不是 file_objects.id）
+      responses:
+        '200':
+          description: |
+            成功时 data 为 GroupFileView（code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GroupFileView'
+                  - $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Group]
+      operationId: deleteGroupFile
+      summary: 删除群文件
+      description: |
+        删除群文件索引与底层对象；群主/管理员或上传者本人可操作。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 文件不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: 群文件索引 ID（不是 file_objects.id）
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
+  /groups/{id}/files/multipart/presign:
+    post:
+      tags: [Group]
+      operationId: presignGroupFileMultipartUpload
+      summary: 申请群文件分片上传预签名
+      description: |
+        为群文件分片上传初始化 uploadId 并一次性返回全部分片的预签名 URL；purpose 固定为 group_file，
+        conversationID 由服务端按 groupID 构造，群成员校验由服务端完成。
+        仅接受超过 8MB 且不超过 200MB 的文件，超出该区间返回 1001；分片按 8MB 切分，最多 100 片。
+        客户端逐片 PUT 后调 /groups/{id}/files/multipart/complete 合并 + 落群索引。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupFilePresignRequest'
+      responses:
+        '200':
+          description: |
+            成功时 data 为 MultipartPresignResp（与 /files/multipart/presign 同结构，code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/MultipartPresignResp'
+                  - $ref: '#/components/schemas/ErrorResponse'
+
+  /groups/{id}/files/multipart/complete:
+    post:
+      tags: [Group]
+      operationId: completeGroupFileMultipartUpload
+      summary: 合并群文件分片上传并落群索引
+      description: |
+        客户端逐片 PUT 成功后上报 PartNumber + ETag；服务端先调 S3 CompleteMultipartUpload 合并分片，
+        再 HeadObject 校验类型/大小，最后在同一个事务内落群文件索引。
+        幂等：已落索引的重复 complete 直接返回已存在的群文件视图。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        1004 文件不存在、9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupFileMultipartCompleteRequest'
+      responses:
+        '200':
+          description: |
+            成功时 data 为 GroupFileView（code=0）；
+            业务失败时 HTTP 状态仍为 200，body 为 ErrorResponse。
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GroupFileView'
+                  - $ref: '#/components/schemas/ErrorResponse'
+
+  /groups/{id}/files/multipart/abort:
+    post:
+      tags: [Group]
+      operationId: abortGroupFileMultipartUpload
+      summary: 放弃群文件分片上传
+      description: |
+        放弃未完成的群文件分片上传；已 ready 或已落群索引的文件不允许 abort。
+        服务端调 S3 AbortMultipartUpload 释放已上传分片，同时把 file_objects 置为 deleted。
+        错误码：1001 参数错误、1002 未认证或登录态已失效、1003 无权限、1004 群组不存在、
+        9001 服务内部错误、9002 依赖服务不可用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupFileAbortMultipartRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyOK'
+
   /groups/{id}/mute:
     post:
       tags: [Group]
@@ -3154,6 +3414,144 @@ components:
           items:
             type: string
           example: ["123456789"]
+
+    GroupFilePresignRequest:
+      type: object
+      description: 申请群文件直传预签名 URL 的请求。
+      required: [fileName, mimeType, size, sha256]
+      properties:
+        fileName:
+          type: string
+          description: 文件展示名（客户端自行决定），非空、≤255 字符。
+          example: "项目进度.pdf"
+        mimeType:
+          type: string
+          description: MIME 类型，空字符串视为 application/octet-stream。
+          example: "application/pdf"
+        size:
+          type: integer
+          format: int64
+          description: 文件大小（字节），≤500MB。
+          minimum: 1
+          example: 2048000
+        sha256:
+          type: string
+          description: 文件内容 SHA-256 十六进制小写，用于幂等校验。
+          minLength: 64
+          maxLength: 64
+          pattern: '^[0-9a-f]{64}$'
+
+    GroupFileCompleteRequest:
+      type: object
+      description: 完成群文件上传的请求。
+      required: [fileId, fileName]
+      properties:
+        fileId:
+          type: string
+          description: Presign 返回的 file_id。
+        fileName:
+          type: string
+          description: 文件展示名（展示用，不从 file_objects 猜）。
+
+    GroupFilePresignResp:
+      type: object
+      description: 群文件直传预签名响应。
+      properties:
+        fileId:
+          type: string
+          description: 预分配的 file_objects.id（字符串形式，complete 时回传）。
+        uploadURL:
+          type: string
+          description: 直接 PUT 的对象存储预签名 URL。
+        objectKey:
+          type: string
+          description: 对象键，格式为 group_file/<groupID>/<uuid>.<ext>。
+        expiresAt:
+          type: integer
+          format: int64
+          description: URL 过期时间（Unix 秒）。
+
+    GroupFileView:
+      type: object
+      description: 群文件视图（含下载预签名 URL）。
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 群文件索引 ID（不是 file_objects.id）。
+        groupID:
+          type: string
+        fileID:
+          type: string
+          description: 底层 file_objects.id（字符串形式）。
+        fileName:
+          type: string
+        size:
+          type: integer
+          format: int64
+        mimeType:
+          type: string
+        status:
+          type: integer
+          format: int32
+          description: 1 正常 2 已删除
+        uploader:
+          $ref: '#/components/schemas/UserBrief'
+        downloadURL:
+          type: string
+          description: 下载预签名 URL。
+        expiresAt:
+          type: integer
+          format: int64
+        createdAt:
+          type: integer
+          format: int64
+
+    GroupFileListView:
+      type: object
+      description: 群文件列表（扁平列表，第一期无目录）。
+      properties:
+        page:
+          type: integer
+          format: int32
+        pageSize:
+          type: integer
+          format: int32
+        total:
+          type: integer
+          format: int64
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupFileView'
+
+    GroupFileMultipartCompleteRequest:
+      type: object
+      description: 完成群文件分片上传的请求。
+      required: [fileId, fileName, parts]
+      properties:
+        fileId:
+          type: string
+          description: MultipartPresign 返回的 file_objects.id。
+        fileName:
+          type: string
+          description: 群内展示名（展示用，不从 file_objects 猜）。
+        parts:
+          type: array
+          description: 客户端逐片 PUT 成功后上报的 PartNumber + ETag，按分片号顺序。
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/MultipartCompletedPart'
+
+    GroupFileAbortMultipartRequest:
+      type: object
+      description: 放弃群文件分片上传的请求。
+      required: [fileId]
+      properties:
+        fileId:
+          type: string
+          description: MultipartPresign 返回的 file_objects.id。
 
     GroupMuteMemberRequest:
       type: object

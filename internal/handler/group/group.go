@@ -3,11 +3,13 @@ package group
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"goim-business/internal/app"
 	"goim-business/internal/middlewares"
+	"goim-business/internal/pkg/errcode"
 	"goim-business/internal/pkg/httpx"
 	"goim-business/internal/pkg/response"
 	"goim-business/internal/types"
@@ -293,4 +295,140 @@ func pageParams(c *gin.Context) (int32, int32, error) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	return int32(page), int32(size), nil
+}
+
+// ===== 群文件 =====
+
+// PresignFile POST /biz-api/v1/groups/:id/files/presign
+func PresignFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupFilePresignRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		resp, err := a.GroupService.UploadFilePresign(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), req)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// CompleteFile POST /biz-api/v1/groups/:id/files/complete
+func CompleteFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupFileCompleteRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		resp, err := a.GroupService.CompleteUploadFile(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), req.FileID, req.FileName)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// ListFiles GET /biz-api/v1/groups/:id/files
+func ListFiles(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+		keyword := strings.TrimSpace(c.Query("keyword"))
+		resp, err := a.GroupService.ListFiles(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), keyword, int32(page), int32(pageSize))
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// GetFile GET /biz-api/v1/groups/:id/files/:fileId
+func GetFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		fileID, err := strconv.ParseInt(c.Param("fileId"), 10, 64)
+		if err != nil || fileID <= 0 {
+			response.Abort(c, errcode.ErrInvalidParam.WithMessage("fileId 格式非法"))
+			return
+		}
+		resp, err := a.GroupService.GetFile(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), fileID)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// DeleteFile DELETE /biz-api/v1/groups/:id/files/:fileId
+func DeleteFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		fileID, err := strconv.ParseInt(c.Param("fileId"), 10, 64)
+		if err != nil || fileID <= 0 {
+			response.Abort(c, errcode.ErrInvalidParam.WithMessage("fileId 格式非法"))
+			return
+		}
+		if err := a.GroupService.DeleteFile(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), fileID); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
+}
+
+// ===== 群文件分片上传 =====
+
+// PresignMultipartFile POST /biz-api/v1/groups/:id/files/multipart/presign
+func PresignMultipartFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupFilePresignRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		resp, err := a.GroupService.UploadMultipartPresign(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), req)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// CompleteMultipartFile POST /biz-api/v1/groups/:id/files/multipart/complete
+func CompleteMultipartFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupFileMultipartCompleteRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		resp, err := a.GroupService.CompleteMultipartUploadFile(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), req.FileID, req.FileName, req.Parts)
+		if err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, resp)
+	}
+}
+
+// AbortMultipartFile POST /biz-api/v1/groups/:id/files/multipart/abort
+func AbortMultipartFile(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req types.GroupFileAbortMultipartRequest
+		if err := httpx.BindJSON(c, &req); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		if err := a.GroupService.AbortMultipartUploadFile(c.Request.Context(), middlewares.UserIDFrom(c), c.Param("id"), req.FileID); err != nil {
+			response.Abort(c, err)
+			return
+		}
+		response.OK(c, nil)
+	}
 }

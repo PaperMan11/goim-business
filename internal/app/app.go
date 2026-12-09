@@ -71,6 +71,9 @@ type App struct {
 	// GroupExtensions 是群组业务扩展仓储。
 	GroupExtensions *grouprepo.Repo
 
+	// GroupFiles 是群文件索引仓储；与 GroupExtensions 共享同一个 Repo 实例。
+	GroupFiles *grouprepo.Repo
+
 	// 基础设施。
 	SessionCache *cache.SessionCache
 	IMTokenCache *cache.IMTokenCache
@@ -126,8 +129,10 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		Files:         filerepo.New(db),
 		// 好友与黑名单业务扩展：事实源在 goim，本仓储只存备注与来源留痕。
 		FriendRelations: friendrepo.New(db),
-		// 群组业务扩展：事实源在 goim，本仓储只存业务分类与组织映射。
+		// 群组业务扩展：事实源在 goim，本仓储只存业务分类与组织映射；
+		// 群文件索引也复用同一个 Repo 实例。
 		GroupExtensions: grouprepo.New(db),
+		GroupFiles:      grouprepo.New(db),
 		SessionCache:    cache.NewSessionCache(rdb, keyPrefix),
 		IMTokenCache:    cache.NewIMTokenCache(rdb, keyPrefix),
 		TokenIssuer: token.NewIssuer(
@@ -211,9 +216,6 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 	// 好友关系的事实源在 goim；业务侧只落备注等扩展字段，列表以 IM 为准。
 	a.FriendService = friendsvc.NewService(imAdapter, a.FriendRelations, log.Sugar())
 
-	// 群组管理的事实源在 goim；业务侧只落业务分类与组织映射，列表/成员以 IM 为准。
-	a.GroupService = groupsvc.NewService(imAdapter, a.GroupExtensions, accountadapter.NewProfileReader(a.Users), avatarURL, log.Sugar())
-
 	if cfg.Storage.Enabled() {
 		storageClient, err := s3.NewS3Client(ctx, &s3.Config{
 			Endpoint:       cfg.Storage.Endpoint,
@@ -243,6 +245,19 @@ func NewApp(ctx context.Context, cfg *config.Config, log *zap.Logger) (*App, err
 		},
 		log.Sugar(),
 	)
+
+	// 群组管理的事实源在 goim；业务侧只落业务分类、组织映射与群文件索引，列表/成员以 IM 为准。
+	a.GroupService = groupsvc.NewService(
+		imAdapter,
+		a.GroupExtensions,
+		a.GroupFiles,
+		a.FileService,
+		a.Tx,
+		accountadapter.NewProfileReader(a.Users),
+		avatarURL,
+		log.Sugar(),
+	)
+
 	return a, nil
 }
 

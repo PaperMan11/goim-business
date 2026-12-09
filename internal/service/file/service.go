@@ -84,7 +84,13 @@ func (s *Service) PresignUpload(ctx context.Context, userID int64, in types.File
 	}
 
 	now := s.now()
-	objectKey := domain.BuildObjectKey(in.Purpose, userID, uuid, ext)
+	var objectKey string
+	if in.Purpose == domain.PurposeGroupFile {
+		// 群文件对象键走 groupID 维度，便于运维排查与 S3 路径级统计。
+		objectKey = domain.BuildGroupObjectKey(in.Purpose, conversationID, uuid, ext)
+	} else {
+		objectKey = domain.BuildObjectKey(in.Purpose, userID, uuid, ext)
+	}
 	file := domain.NewFile(userID, in.Purpose, conversationID, in.FileName, objectKey, in.MIME, in.Size, in.SHA256, now.Add(s.cfg.PendingTTL), now)
 	if err := s.repo.Create(ctx, file); err != nil {
 		return nil, s.dbErr("创建文件记录", err)
@@ -159,7 +165,13 @@ func (s *Service) MultipartPresign(ctx context.Context, userID int64, in types.M
 	}
 
 	now := s.now()
-	objectKey := domain.BuildObjectKey(in.Purpose, userID, uuid, ext)
+	var objectKey string
+	if in.Purpose == domain.PurposeGroupFile {
+		// 群文件对象键走 groupID 维度，便于运维排查与 S3 路径级统计。
+		objectKey = domain.BuildGroupObjectKey(in.Purpose, conversationID, uuid, ext)
+	} else {
+		objectKey = domain.BuildObjectKey(in.Purpose, userID, uuid, ext)
+	}
 	uploadID, err := s.s3.InitiateMultipartUpload(ctx, objectKey, domain.NormalizeMIME(in.MIME))
 	if err != nil {
 		s.log.Errorf("初始化分片上传失败: key=%s, err=%v", objectKey, err)
@@ -493,12 +505,24 @@ func containsUserID(members []string, userID int64) bool {
 }
 
 // Delete 软删文件并尽力删除对象；重复删除幂等。
+// 仅允许 owner 自删，跨 owner 代删请用 DeleteAsOwner。
 func (s *Service) Delete(ctx context.Context, userID int64, rawFileID string) error {
+	return s.deleteInternal(ctx, userID, rawFileID, userID)
+}
+
+// DeleteAsOwner 以 owner 身份代删文件；auditUser 是实际操作人（群主/管理员），
+// ownerUserID 是文件归属者（上传者），用于 owner 校验与 MarkDeleted 条件；
+// 两者不同时会写一条代删审计日志。
+func (s *Service) DeleteAsOwner(ctx context.Context, auditUser, ownerUserID int64, rawFileID string) error {
+	return s.deleteInternal(ctx, auditUser, rawFileID, ownerUserID)
+}
+
+func (s *Service) deleteInternal(ctx context.Context, auditUser int64, rawFileID string, ownerUserID int64) error {
 	fileID, err := parseFileID(rawFileID)
 	if err != nil {
 		return err
 	}
-	file, err := s.load(ctx, fileID, userID)
+	file, err := s.loadByOwner(ctx, fileID, ownerUserID)
 	if err != nil {
 		return err
 	}
@@ -507,12 +531,16 @@ func (s *Service) Delete(ctx context.Context, userID int64, rawFileID string) er
 	}
 	wasPending := file.Status == domain.StatusPending
 
-	ok, err := s.repo.MarkDeleted(ctx, file.ID, userID, s.now())
+	ok, err := s.repo.MarkDeleted(ctx, file.ID, ownerUserID, s.now())
 	if err != nil {
 		return s.dbErr("删除文件记录", err)
 	}
 	if !ok {
 		return errcode.ErrConflict.WithMessage("文件状态已变化，请刷新后重试")
+	}
+	// 代删（群主/管理员删除他人文件）留审计痕迹；本人自删不记录，避免日志噪音。
+	if auditUser != ownerUserID {
+		s.log.Infof("代删文件: operator=%d, owner=%d, file_id=%d", auditUser, ownerUserID, file.ID)
 	}
 
 	if s.s3 == nil {
@@ -585,6 +613,21 @@ func (s *Service) load(ctx context.Context, fileID, userID int64) (*domain.File,
 		return nil, s.dbErr("读取文件记录", err)
 	}
 	if file.UserID != userID {
+		return nil, errcode.ErrNotFound
+	}
+	return file, nil
+}
+
+// loadByOwner 按指定 owner 读取文件（跨 owner 代删场景用）；不校验 deleted 状态。
+func (s *Service) loadByOwner(ctx context.Context, fileID, ownerUserID int64) (*domain.File, error) {
+	file, err := s.repo.GetByID(ctx, fileID)
+	if err != nil {
+		if err == domain.ErrNotFound {
+			return nil, errcode.ErrNotFound
+		}
+		return nil, s.dbErr("读取文件记录", err)
+	}
+	if file.UserID != ownerUserID {
 		return nil, errcode.ErrNotFound
 	}
 	return file, nil
